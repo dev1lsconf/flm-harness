@@ -46,12 +46,14 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - **Documentación profesional**: `README.md` reescrito, `docs/GUIDE.md`, `docs/INTRO.md` con
   propuestas, `CHANGELOG.md`, `COMMITS.md` (convención + leyenda de emojis), `CONTRIBUTING.md`,
   `THIRD-PARTY-NOTICES.md`.
-- **Skills oficiales del proyecto** en `.commandcode/skills/`.
+- **Skills oficiales del proyecto** en `skills/`.
 - **Screenshots**: `docs/assets/chat.png`, `docs/assets/home.png` y `docs/assets/intro.png`.
 - **Scripts**: `scripts/validate-commit.sh` para validar el formato de commits.
 
 ### Changed
 
+- **Repo hygiene**: `.commandcode/` y `.empryo/` añadidos a `.gitignore` y `.commandcode`
+  desindexado; las skills oficiales se movieron a `skills/` versionado.
 - **Marca del header**: `⢿ flm` (dot braille en Blood + wordmark bone bold) con breadcrumb `›` y
   pill suave ` CHAT `; reemplaza el bloque rojo sólido y armoniza con el lockup braille.
 - **Header sin ruta duplicada**: se quitó el badge superior derecho `via <routed>` (junto con

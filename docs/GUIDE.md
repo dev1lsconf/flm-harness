@@ -346,4 +346,4 @@ blood build -o flm
 - [`CHANGELOG.md`](../CHANGELOG.md) — cambios.
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md) — flujo de contribución.
 - [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md) — atribuciones.
-- `.commandcode/skills/` — skills operativas del proyecto.
+- `skills/` — skills operativas del proyecto.

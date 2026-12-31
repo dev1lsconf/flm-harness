@@ -41,7 +41,7 @@ Interfaz minimalista y oscura con identidad **Blood** (acento arterial `#DC1F3A`
 - **Tool policy segura**: `write_file` y `run_command` están **OFF por defecto** (`/write`,
   `/shell` o `space` en el menú para activar).
 - **Docs y skills oficiales**: guía completa en [`docs/GUIDE.md`](docs/GUIDE.md), propuestas de
-  intro en [`docs/INTRO.md`](docs/INTRO.md), skills en `.commandcode/skills/`.
+  intro en [`docs/INTRO.md`](docs/INTRO.md), skills en `skills/`.
 
 ## Quick start
 
@@ -208,7 +208,7 @@ cuando hay trabajo activo. El intro corre en raw antes de `tui.run` usando `term
 - [`COMMITS.md`](COMMITS.md) — convención de commits con emoji y leyenda completa.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — flujo de contribución y calidad.
 - [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — atribuciones (toolchain de Blood).
-- `.commandcode/skills/` — skills oficiales del proyecto para agentes.
+- `skills/` — skills oficiales del proyecto para agentes.
 
 ## Notas técnicas
 

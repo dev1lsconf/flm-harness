@@ -13,7 +13,7 @@ tests son obligatorios en cada cambio.
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
-3. Revisar las skills oficiales versionadas en `.commandcode/skills/`.
+3. Revisar las skills oficiales versionadas en `skills/`.
 
 ## Flujo de trabajo
 
@@ -47,7 +47,7 @@ cp flm ~/.local/bin/flm
   Security) con cada cambio visible.
 - Cambios de comportamiento o de arquitectura: actualizar [`docs/GUIDE.md`](docs/GUIDE.md).
 - Cambios del intro: actualizar [`docs/INTRO.md`](docs/INTRO.md) si se añade/retira una propuesta.
-- Si agregás una skill, crear `.commandcode/skills/<nombre>/SKILL.md` con frontmatter válido
+- Si agregás una skill, crear `skills/<nombre>/SKILL.md` con frontmatter válido
   (`name` = nombre del directorio) y describir cuándo activarla en `description`.
 
 ## Commits

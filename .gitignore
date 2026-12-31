@@ -1,4 +1,6 @@
 .blood/
+.commandcode/
+.empryo/
 *.exe
 *.dll
 *.pdb
