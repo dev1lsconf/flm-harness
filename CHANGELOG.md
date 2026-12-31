@@ -33,6 +33,9 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Changed
 
+- **Padding horizontal**: root a `2×1` y dos columnas extra en header, transcript, Models y
+  statusline; el prompt `❯` del transcript queda alineado con el interior del composer y el wrap
+  del chat usa `cols - 12`.
 - `freellm.blood`: `CompletionOutcome` ahora incluye `usage` capturado del chunk SSE final;
   `Usage` deriva `std.Eq`.
 - `TuiMsg.TurnDone` incluye `elapsed_ms` y `tokens`; el worker mide duración y suma tokens por

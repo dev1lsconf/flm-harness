@@ -206,12 +206,15 @@ Streaming:
 
 ### Layout y tokens
 
-- Root: `padding 1×1`, fondo `#09090B`.
+- Root: `padding 2×1`, fondo `#09090B`; header, transcript, Models y statusline suman padding
+  horizontal `2` para alinear `❯` (columna 5) con el interior del composer.
 - Header: `flm / <pantalla>` + `via <routed>` a la derecha; divider hairline.
 - Chat: transcript `justify: .End`, composer redondeado con padding `1×1` y borde que pulsa
   (`#5A1520` ↔ `#52525B`) mientras `busy`; statusline.
 - Alturas: `view_h = rows - 10` en Chat (header 1 + divider 1 + composer 5 + status 1 + padding
   vertical 2); `draw_models` usa `rows - 5` y descuenta header/hint.
+- Wrap: `build_display` usa `body_cols = cols - 12` (root 2×2 + transcript 2×2 + prefijo máx. 4),
+  de modo que tool results y code fences con `  │ ` / `  ⎿ ` encajan sin desbordar.
 - Modal Home: card `#111113` con borde `#52525B`, padding 2×2, logo gota + `FLM` 8 filas;
   variante compacta si `rows < 36 || cols < 60`.
 - Tokens: base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`, overlay

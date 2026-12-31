@@ -1002,7 +1002,7 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64) -> Vec<Displa
 
 pub fn build_display(s: TuiState, cols: u64) -> Vec<DisplayLine> {
     let lines: Vec<DisplayLine> = []
-    let body_cols: u64 = if cols > 8u64 { cols - 6u64 } else { 2u64 }
+    let body_cols: u64 = if cols > 14u64 { cols - 12u64 } else { 2u64 }
     let idx: u64 = 0u64
     let prev: str = ""
     for e in s.transcript {
@@ -1277,7 +1277,7 @@ priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c:
 priv fn draw_models(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c: Rose) {
     let body_h: u64 = if rows > 6u64 { rows - 5u64 } else { 1u64 }
     let list_h: u64 = if body_h > 4u64 { body_h - 4u64 } else { 1u64 }
-    v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+    v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(2, 0) }) { mut v =>
         v.col(tui.Box { width: .Fill, height: .Hug, align: .Start }) { mut v =>
             v.text("Models", foreground: c.text, bold: true)
             v.spacer(.fixed(1), .fixed(1))
@@ -1338,8 +1338,8 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
         .Chat => "chat"
         .Models => "models"
     }
-    v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: c.base, padding: .xy(1, 1) }) { mut v =>
-        v.row_keyed("header", tui.Box { width: .Fill, height: .fixed(1), align: .Center }) { mut v =>
+    v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: c.base, padding: .xy(2, 1) }) { mut v =>
+        v.row_keyed("header", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(2, 0), align: .Center }) { mut v =>
             v.rich { v =>
                 v.span("flm", tui.Style { foreground: c.lavender, bold: true })
                 v.span(" / ", tui.Style { foreground: c.overlay })
@@ -1362,7 +1362,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
             let back: u64 = if s.scroll > scrollable { scrollable } else { s.scroll }
             let start: u64 = scrollable - back
             let end: u64 = if start + view_h < total { start + view_h } else { total }
-            v.col(tui.Box { width: .Fill, height: .Fill, justify: .End }) { mut v =>
+            v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(2, 0), justify: .End }) { mut v =>
                 for i in start..end {
                     let line = lines[i]
                     let pst = prefix_style(line.kind, c)
@@ -1407,7 +1407,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 )
             }
         }
-        v.row_keyed("status", tui.Box { width: .Fill, height: .fixed(1), align: .Center }) { mut v =>
+        v.row_keyed("status", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(2, 0), align: .Center }) { mut v =>
             v.rich { v =>
                 v.span("model ", tui.Style { foreground: c.overlay })
                 v.span(s.model.clone(), tui.Style { foreground: c.text, bold: true })

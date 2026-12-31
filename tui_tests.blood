@@ -63,11 +63,15 @@ test "tui build_display wraps and prefixes" {
     let state = initial_state("auto")
     state.transcript.push(TranscriptEntry { role: "you", text: "abcdefghijklmnopqrstuvwxyz" })
     let lines = build_display(state, 20u64)
-    assert lines.len() == 2
+    assert lines.len() == 4
     assert lines[0].prefix == "❯ "
-    assert lines[0].body == "abcdefghijklmn"
+    assert lines[0].body == "abcdefgh"
     assert lines[1].prefix == "  "
-    assert lines[1].body == "opqrstuvwxyz"
+    assert lines[1].body == "ijklmnop"
+    assert lines[2].prefix == "  "
+    assert lines[2].body == "qrstuvwx"
+    assert lines[3].prefix == "  "
+    assert lines[3].body == "yz"
 }
 
 test "tui tool block collapses to one line and expands with ctrl+o" {
