@@ -153,12 +153,12 @@ Comandos desconocidos no se envían al modelo: generan una nota local.
 - **Footer de turno**: `◷ 2.7s · 908 tok · via p/m` debajo de la respuesta.
 - **Streaming**: bloque `⏺` en vivo con markdown parcial, cursor `▌` parpadeante y spinner en la
   statusline con verbo rotativo + tiempo transcurrido.
-- **Chrome**: header con pills ` flm ` (sangre), ` CHAT ` y ` via …`; statusline con pill del
-  modelo, cwd bold, `write`/`shell` `ON` en ámbar, y `12.3k tok · 1.5s · ● ready`.
+- **Chrome**: header con pills ` flm ` (sangre) y ` CHAT `; statusline con pill del modelo, cwd
+  bold, `write`/`shell` `ON` en ámbar, y `12.3k tok · 1.5s · ● ready`.
 - **Animaciones minimalistas**: ticker a ~12.5 fps solo mientras hay trabajo (`Tick` 80 ms), pulso
   sutil del borde del composer, cursor de streaming; sin redraws cuando está idle.
-- **Reglas de estilo**: sin etiquetas `you`/`me` en el transcript; el header muestra `flm`, la
-  pantalla y `via <routed>`; línea de ayuda persistente eliminada.
+- **Reglas de estilo**: sin etiquetas `you`/`me` en el transcript; el header muestra `flm` y la
+  pantalla; línea de ayuda persistente eliminada.
 
 ### Tipografía recomendada
 

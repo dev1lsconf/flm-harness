@@ -12,7 +12,6 @@ test "tui update streams pending text into the transcript" {
     assert state.transcript.len() == 1
     assert state.transcript[0].role == "assistant"
     assert state.transcript[0].text == "hola mundo"
-    assert state.routed == "p/m"
     assert state.last_tokens == .Some(12u64)
     assert state.last_ms == .Some(750u64)
     assert state.transcript[0].meta == "750ms · 12 tok · via p/m"

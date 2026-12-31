@@ -43,6 +43,8 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Changed
 
+- **Header sin ruta duplicada**: se quitó el badge superior derecho `via <routed>` (junto con
+  `TuiState.routed`); el modelo queda en la statusline y la ruta del turno en el footer `◷`.
 - **Documentación genérica**: requisitos de build (Blood, Clang 16+ y `lld` en `PATH`) sin rutas
   específicas de entorno; README, `CONTRIBUTING.md`, `docs/GUIDE.md` y skills actualizados.
 - **Descripción y créditos genéricos**: README y guía sin referencias a proveedores ni marcas

@@ -65,7 +65,6 @@ pub struct TuiState {
     pub pending: str
     pub busy: bool
     pub status: str
-    pub routed: str
     pub policy: ToolPolicy
     pub scroll: u64
     pub spin: u64
@@ -91,7 +90,6 @@ pub fn initial_state(move model: str, cwd: str = "") -> TuiState {
         pending: ""
         busy: false
         status: "ready"
-        routed: ""
         policy: ToolPolicy { write: false, shell: false }
         scroll: 0u64
         spin: 0u64
@@ -160,7 +158,6 @@ pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
             flush_pending(mut s)
             s.busy = false
             s.tool_running = false
-            s.routed = routed_via.clone()
             s.last_ms = .Some(elapsed_ms)
             s.last_tokens = tokens
             let meta = turn_meta(routed_via, elapsed_ms, tokens)
@@ -1994,12 +1991,6 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 v.span(" flm ", tui.Style { foreground: c.text, background: c.blood, bold: true })
                 v.span(" ", tui.Style { foreground: c.overlay })
                 v.span(" ${screen_badge} ", tui.Style { foreground: c.text, background: c.select_bg, bold: true })
-            }
-            v.spacer(.Fill, .fixed(1))
-            if s.routed.len() > 0 {
-                v.rich { v =>
-                    v.span(" via ${s.routed} ", tui.Style { foreground: c.subtext, background: c.select_bg })
-                }
             }
         }
         v.divider(foreground: c.border, border: .Single)

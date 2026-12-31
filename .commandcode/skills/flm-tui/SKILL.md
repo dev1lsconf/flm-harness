@@ -28,8 +28,8 @@ and structured markdown responses.
 ## Invariants
 
 - No `you`/`me` role labels anywhere in the transcript or UI.
-- Never render provider names in header/title; header pills are ` flm ` + ` CHAT ` and
-  ` via <routed>`.
+- Never render provider names in header/title; header pills are ` flm ` + ` CHAT ` / ` MENU ` /
+  ` MODELS `.
 - No persistent help line in Chat (the user removed it deliberately).
 - Palette (`rose()`): base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`,
   text `#FAFAFA`, subtext `#A1A1AA`, overlay `#71717A`, accent Blood `#DC1F3A`, accent_dim
