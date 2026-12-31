@@ -13,8 +13,7 @@ tests son obligatorios en cada cambio.
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
-3. Instalar las skills oficiales (ya versionadas en `.commandcode/skills/`): `flm-tui`,
-   `flm-freellmapi`, `flm-intro`, `flm-release`.
+3. Revisar las skills oficiales versionadas en `.commandcode/skills/`.
 
 ## Flujo de trabajo
 
@@ -33,8 +32,8 @@ cp flm ~/.local/bin/flm
 
 ## Reglas de estilo del proyecto
 
-- **TUI**: sin etiquetas `you`/`me` en el transcript; sin la cadena "FreeLLMAPI" en header/título;
-  estética minimalista Codex/Claude Code + acento Blood `#DC1F3A`.
+- **TUI**: sin etiquetas `you`/`me` en el transcript; el header muestra `flm`, la pantalla y
+  `via <routed>`; estética minimalista + acento Blood `#DC1F3A`.
 - **Sin comentarios** en código salvo necesidad real o atribución/licencia.
 - **Tool policy**: `write_file` y `run_command` OFF por defecto.
 - **Efectos**: el worker en `fork` no puede tocar servicios no-shareable (`std.sys.Env`); usar

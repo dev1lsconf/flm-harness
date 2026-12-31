@@ -1,8 +1,10 @@
 # flm-harness
 
-Harness de agentes en **Blood 0.0.28** que habla con **FreeLLMAPI** (`https://freellmapi.ygg/v1`)
-y se distribuye como un **binario único**: ejecutar `flm` abre una TUI full-screen minimalista
-inspirada en **Codex CLI / Claude Code** con identidad **Blood** (acento arterial `#DC1F3A`).
+**flm-harness** es un asistente de código para la terminal, escrito en **Blood** y distribuido como
+un **binario único**. Ejecutar `flm` abre una TUI full-screen para conversar con modelos
+compatibles con OpenAI mediante un router configurable, con streaming en tiempo real y
+herramientas locales (lectura/escritura de archivos y comandos) bajo permisos explícitos.
+Interfaz minimalista y oscura con identidad **Blood** (acento arterial `#DC1F3A`).
 
 ![flm-harness — chat con tarjeta de tool, H1 en pill, listas, code frame, tabla GFM, diff y footer de turno](docs/assets/chat.png)
 
@@ -27,12 +29,13 @@ inspirada en **Codex CLI / Claude Code** con identidad **Blood** (acento arteria
 - **Intro animado Blood**: mar de sangre basado en simulación de olas viscosas sobre half-blocks,
   gota cayendo, logo `FLM` que sangra fila por fila, drips con ondas, gloss sweep y fade del
   tagline. Se omite con cualquier tecla o `FLM_NO_INTRO=1`.
-- **Chat estilo oh-my-pi / Claude Code / Codex**: markdown estructurado (H1 en pill, headings con
-  color, listas, negrita/énfasis, code fences en tarjeta `┌─ lang`, diffs y tablas GFM), tool calls
-  como tarjetas con badges de estado, burbuja de prompt, footer de turno, streaming con cursor y
-  `ctrl+o` para expandir outputs.
-- **Router real**: streaming SSE con reintentos/backoff, detección de modelos `ready` y `tools`
-  vía `supported_parameters`, headers `X-Routed-Via` / `X-Request-Id`.
+- **Chat estructurado**: markdown enriquecido (H1 en pill, headings con color, listas,
+  negrita/énfasis, code fences en tarjeta `┌─ lang`, diffs y tablas GFM), tool calls como tarjetas
+  con badges de estado, burbuja de prompt, footer de turno, streaming con cursor y `ctrl+o` para
+  expandir outputs.
+- **Cliente OpenAI-compatible**: streaming SSE con reintentos/backoff, catálogo de modelos con
+  detección de tools vía `supported_parameters` y headers de trazabilidad `X-Routed-Via` /
+  `X-Request-Id`.
 - **Tool policy segura**: `write_file` y `run_command` están **OFF por defecto** (`/write`,
   `/shell` o `space` en el menú para activar).
 - **Docs y skills oficiales**: guía completa en [`docs/GUIDE.md`](docs/GUIDE.md), propuestas de
@@ -65,22 +68,23 @@ El binario resultante (~2.9 MB) no tiene dependencias de runtime.
 
 ### Configuración
 
-`config.json` (o `$FLM_CONFIG`) contiene la configuración del router:
+`config.json` (o `$FLM_CONFIG`) describe el router compatible con OpenAI:
 
 ```json
 {
-  "provider": "freellmapi",
-  "baseURL": "https://freellmapi.ygg/v1",
-  "modelsAPI": "https://freellmapi.ygg/v1/models",
-  "envVar": "FREELLM_API_KEY",
+  "provider": "openai-compatible",
+  "name": "Mi Router",
+  "baseURL": "https://api.example.com/v1",
+  "modelsAPI": "https://api.example.com/v1/models",
+  "envVar": "ROUTER_API_KEY",
   "defaultModel": "auto"
 }
 ```
 
 - Copia desplegable: `~/.config/flm-harness/config.json`.
-- API key: `$FREELLM_API_KEY` o `~/.config/flm-harness/api-key` (modo `0600`).
-- TLS: `http.tls.Live` + `tls.Unaudited` con el trust bundle del sistema (incluye la CA interna
-  de Caddy para `*.ygg`).
+- API key: la variable de entorno indicada en `envVar` (por ejemplo `ROUTER_API_KEY`) o
+  `~/.config/flm-harness/api-key` (modo `0600`).
+- TLS: `http.tls.Live` + `tls.Unaudited` con el trust bundle del sistema.
 
 ## Comandos
 
@@ -130,7 +134,7 @@ Comandos desconocidos no se envían al modelo: generan una nota local.
 - **Tipografía bold**: prosa, listas y encabezados se dibujan en peso bold (`#FAFAFA`) para
   compensar la densidad del terminal; la jerarquía se agranda con pills, barras y reglas, no con
   un tamaño de fuente interno (la fuente la controla el emulador).
-- **Markdown estructurado** (estilo oh-my-pi):
+- **Markdown estructurado**:
   - H1 como pill `▌ Título` sobre `accent_dim` con regla `━`; H2 `▌` ámbar; H3+ `▸` / `·` peach.
   - Listas `●` (nivel 0) y `▸` (anidadas) con sangría colgante; `**negrita**` en sangre,
     `*énfasis*`, `~~tachado~~`, código inline con fondo `code_bg` y `[enlaces](url)` subrayados.
@@ -153,14 +157,14 @@ Comandos desconocidos no se envían al modelo: generan una nota local.
   modelo, cwd bold, `write`/`shell` `ON` en ámbar, y `12.3k tok · 1.5s · ● ready`.
 - **Animaciones minimalistas**: ticker a ~12.5 fps solo mientras hay trabajo (`Tick` 80 ms), pulso
   sutil del borde del composer, cursor de streaming; sin redraws cuando está idle.
-- **Reglas de estilo**: sin etiquetas `you`/`me` en el transcript; sin la cadena "FreeLLMAPI" en
-  header/título; línea de ayuda persistente eliminada.
+- **Reglas de estilo**: sin etiquetas `you`/`me` en el transcript; el header muestra `flm`, la
+  pantalla y `via <routed>`; línea de ayuda persistente eliminada.
 
 ### Tipografía recomendada
 
 La TUI no puede cambiar la fuente del emulador. Para que el texto se vea grande y grueso,
 recomendamos **JetBrainsMono Nerd Font 15–16 px** (la prosa y los encabezados ya se pintan en
-bold). OpenCode tampoco fija fuente. Recomendado:
+bold). Recomendado:
 
 ```ini
 # Ghostty / kitty / Alacritty
@@ -173,7 +177,7 @@ font-size   = 16
 ```
 main.blood          CLI + wiring de servicios (HTTP Reactor, TLS, terminal, Clock)
 config.blood        carga de config.json y API key
-freellm.blood       cliente FreeLLMAPI: models, complete, stream_complete (SSE + usage)
+freellm.blood       cliente HTTP compatible con OpenAI: models, complete, stream_complete (SSE + usage)
 tools.blood         schemas y dispatch de read_file/list_dir/write_file/run_command + ToolPolicy
 agent.blood         loop headless para `flm agent`
 tui_app.blood       TUI: estado, reducer, markdown renderer, draw, worker y ticker
@@ -196,14 +200,12 @@ cuando hay trabajo activo. El intro corre en raw antes de `tui.run` usando `term
 - [`COMMITS.md`](COMMITS.md) — convención de commits con emoji y leyenda completa.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — flujo de contribución y calidad.
 - [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — atribuciones (lolblood, MIT).
-- `.commandcode/skills/` — skills oficiales del proyecto: `flm-tui`, `flm-freellmapi`,
-  `flm-intro`, `flm-tools`, `flm-release`.
+- `.commandcode/skills/` — skills oficiales del proyecto para agentes.
 
 ## Notas técnicas
 
-- **Yggdrasil IPv6**: `http.Client.Reactor` con `allow_private_ips: true`; `HttpStream.open` no
-  soporta la dirección IPv6 de Ygg (`address family not supported`), por eso el SSE usa
-  `Client.open` + `read_body` + `SseParser`.
+- **Routers en IPv6 privado**: `http.Client.Reactor` con `allow_private_ips: true`; el SSE usa
+  `Client.open` + `read_body` + `SseParser` para evitar la limitación de `HttpStream.open`.
 - **Retries**: `http.Client.Retry` con 4 intentos, backoff 250 ms → 4 s, deadline 120 s y respeto
   de `Retry-After`.
 - **Selección de modelos**: el flag de tools viene en `supported_parameters`, no en
@@ -217,7 +219,8 @@ Versión `0.1.0` — pre-alpha, igual que Blood. Ver [`CHANGELOG.md`](CHANGELOG.
 
 ## Créditos
 
+- **Blood** — lenguaje, toolchain y paquetes estándar del proyecto:
+  [blood-lang.org](https://blood-lang.org) · [GitHub](https://github.com/anomalyco/blood).
 - Motor líquido del intro adaptado de [`scaryrawr/lolblood`](https://github.com/scaryrawr/lolblood)
   (bloodcat, MIT © 2026 Mike Wallio) — ver [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
-- Tokens de color basados en [BloodUI](https://blood-ui.com/docs/) y estética inspirada en
-  Claude Code / Codex CLI.
+- Tokens de color basados en [BloodUI](https://blood-ui.com/docs/).

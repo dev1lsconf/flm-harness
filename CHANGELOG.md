@@ -11,7 +11,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - **Intro Blood enriquecido** (`intro.blood`): gota cayendo con estela e impacto sincronizado con
   el reveal, drips que se desprenden del wordmark y generan ondas, gloss sweep sobre `FLM`, fade
   de tagline/hint, timeline de 90 frames (~3 s).
-- **Chat estilo oh-my-pi** (`tui_app.blood`):
+- **Chat estructurado** (`tui_app.blood`):
   - tipografía bold en prosa, listas, celdas y encabezados; H1 como pill `▌ Título` sobre
     `accent_dim` + regla `━`, H2 `▌` ámbar, H3+ `▸` / `·`;
   - markdown ampliado: `*énfasis*`, `~~tachado~~`, enlaces `[label](url)`, code fences en tarjeta
@@ -21,7 +21,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
     redondeadas con badges de estado (`⠋ running` / `✓ done`), preview inline y `ctrl+o`;
   - footer de turno `◷ 2.7s · 908 tok · via p/m` bajo la respuesta;
   - header y statusline con pills (`flm`, pantalla, modelo, `via`, `ON`).
-- **Chat estilo Claude Code/Codex** (`tui_app.blood`):
+- **Chat en vivo y streaming** (`tui_app.blood`):
   - renderer markdown en vivo: headings, listas con sangría colgante, `**negrita**`, código
     inline y bloques ```` ``` ```` con gutter `│` y fondo `surface`;
   - bloque de streaming `⏺` con cursor `▌` parpadeante;
@@ -37,8 +37,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - **Documentación profesional**: `README.md` reescrito, `docs/GUIDE.md`, `docs/INTRO.md` con
   propuestas, `CHANGELOG.md`, `COMMITS.md` (convención + leyenda de emojis), `CONTRIBUTING.md`,
   `THIRD-PARTY-NOTICES.md`.
-- **Skills oficiales del proyecto** en `.commandcode/skills/`: `flm-tui`, `flm-freellmapi`,
-  `flm-intro`, `flm-tools`, `flm-release`.
+- **Skills oficiales del proyecto** en `.commandcode/skills/`.
 - **Screenshots**: `docs/assets/chat.png` y `docs/assets/home.png` embebidos en el README.
 - **Scripts**: `scripts/validate-commit.sh` para validar el formato de commits.
 
@@ -46,6 +45,9 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 - **Documentación genérica**: requisitos de build (Blood, Clang 16+ y `lld` en `PATH`) sin rutas
   específicas de entorno; README, `CONTRIBUTING.md`, `docs/GUIDE.md` y skills actualizados.
+- **Descripción y créditos genéricos**: README y guía sin referencias a proveedores ni marcas
+  externas; créditos con **Blood** (web y GitHub), lolblood y BloodUI; configuración de ejemplo
+  neutra y profesional.
 - **Render del chat**: `build_display` calcula `line_w = cols - 8`, tarjetas/edges a `line_w`,
   contenido de tool card a `body_cols - 2`, burbuja a `body_cols + 2`; spacer entre todos los
   bloques y `TranscriptEntry.meta` opcional para el footer del turno (`TurnDone` guarda duración,
@@ -72,9 +74,9 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 ### Added
 
 - Proyecto Blood 0.0.28 `flm_harness` con binario único `flm`.
-- Configuración FreeLLMAPI extraída de empryo: `config.json`, `~/.config/flm-harness/config.json`
-  y key en `~/.config/flm-harness/api-key` (`0600`) o `$FREELLM_API_KEY`.
-- Cliente FreeLLMAPI: catálogo de modelos con detección de tools por `supported_parameters`,
+- Configuración del router extraída de empryo: `config.json`, `~/.config/flm-harness/config.json`
+  y key en `~/.config/flm-harness/api-key` (`0600`) o en la variable de `envVar`.
+- Cliente HTTP compatible con OpenAI: catálogo de modelos con detección de tools por `supported_parameters`,
   `complete`, `stream_complete` SSE con tool calls fragmentadas y reintentos con backoff +
   `Retry-After`; transporte `Client.Reactor` con `allow_private_ips` y `tls.Unaudited`.
 - CLI: `flm` (TUI), `flm tui`, `flm models`, `flm chat`, `flm agent`, `flm help`.

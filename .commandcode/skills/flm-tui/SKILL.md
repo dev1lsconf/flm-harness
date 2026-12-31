@@ -5,8 +5,8 @@ description: Modify or extend the flm-harness terminal UI in Blood — screens, 
 
 # flm-tui — official UI skill
 
-Work on the full-screen TUI (`tui_app.blood`) keeping the minimal Codex/Claude Code aesthetic,
-oh-my-pi-like structured responses and Blood identity.
+Work on the full-screen TUI (`tui_app.blood`) keeping the minimal, dark, Blood-accented aesthetic
+and structured markdown responses.
 
 ## Mental model
 
@@ -28,7 +28,7 @@ oh-my-pi-like structured responses and Blood identity.
 ## Invariants
 
 - No `you`/`me` role labels anywhere in the transcript or UI.
-- Never render the string `FreeLLMAPI` in header/title; header pills are ` flm ` + ` CHAT ` and
+- Never render provider names in header/title; header pills are ` flm ` + ` CHAT ` and
   ` via <routed>`.
 - No persistent help line in Chat (the user removed it deliberately).
 - Palette (`rose()`): base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`,

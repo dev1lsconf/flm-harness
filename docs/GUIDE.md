@@ -7,9 +7,9 @@ desarrollo, testing, extensión y operación. Para inicio rápido ver [`README.m
 
 `flm-harness` es un cliente de agentes LLM escrito íntegramente en Blood que combina:
 
-- un **router HTTP** OpenAI-compatible (FreeLLMAPI sobre Yggdrasil IPv6),
+- un **router HTTP** compatible con OpenAI sobre IPv6 privado/TLS,
 - un **loop de tools** (`read_file`, `list_dir`, `write_file`, `run_command`),
-- una **TUI full-screen** estilo Codex/Claude Code con identidad Blood,
+- una **TUI full-screen** minimalista con identidad Blood,
 - un **intro animado** con simulación líquida y half-blocks.
 
 Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
@@ -53,7 +53,7 @@ Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
 | --- | --- |
 | `main.blood` | Parseo CLI, wiring de servicios y `provide` root. |
 | `config.blood` | `Config` desde `config.json`, `load_api_key`. |
-| `freellm.blood` | Cliente OpenAI-compatible contra FreeLLMAPI (`models`, `complete`, `stream_complete`, `usage`). |
+| `freellm.blood` | Cliente HTTP compatible con OpenAI (`models`, `complete`, `stream_complete`, `usage`). |
 | `tools.blood` | Schemas y dispatch de herramientas; `ToolPolicy { write, shell }`. |
 | `agent.blood` | Loop headless usado por `flm agent`. |
 | `tui_app.blood` | Estado TUI, reducer, renderer markdown, layout, worker y ticker. |
@@ -107,40 +107,40 @@ puede usar `FLM_NO_INTRO=1` o `script`/tmux.
 
 Campos:
 
-- `baseURL`: base del router, p. ej. `https://freellmapi.ygg/v1`.
+- `baseURL`: base del router, p. ej. `https://api.example.com/v1`.
 - `modelsAPI`: endpoint de catálogo (por defecto `${baseURL}/models`).
-- `envVar`: variable de entorno de la key (`FREELLM_API_KEY`).
+- `envVar`: variable de entorno de la key (p. ej. `ROUTER_API_KEY`).
 - `defaultModel`: modelo inicial (`auto`).
 - `provider`, `name`: metadatos.
 
 ### API key
 
-1. `$FREELLM_API_KEY`.
+1. La variable de entorno indicada en `envVar` (p. ej. `$ROUTER_API_KEY`).
 2. `~/.config/flm-harness/api-key` (permisos `0600` recomendados).
 
 Errores de config/key salen por `FlmError` con mensaje legible y exit code 1.
 
-## 5. Protocolo FreeLLMAPI
+## 5. Protocolo del router compatible con OpenAI
 
 ### Transporte
 
-- **Yggdrasil**: direcciones IPv6 no globales → `http.Client.Reactor` con
+- **IPv6 privado**: direcciones no globales → `http.Client.Reactor` con
   `allow_private_ips: true`.
-- **TLS**: `http.tls.Live` + `tls.Unaudited` (TLS puro de Blood). El bundle del sistema incluye la
-  CA interna de Caddy que firma `*.ygg`. `tls.awslc` quedó descartado por el build FFI en este
+- **TLS**: `http.tls.Live` + `tls.Unaudited` (TLS puro de Blood). El bundle del sistema debe
+  incluir la CA del router si es interna; `tls.awslc` quedó descartado por el build FFI en este
   entorno.
-- **Streaming**: `HttpStream.open` rechaza la IPv6 Ygg (`address family not supported`); por eso
-  `stream_complete` usa `http.Client.open` + `read_body` + `SseParser`, con
+- **Streaming**: `HttpStream.open` rechaza direcciones IPv6 de overlay (`address family not
+  supported`); por eso `stream_complete` usa `http.Client.open` + `read_body` + `SseParser`, con
   `OpenedResponse.into_parts(move opened)` y `BodyHandle.close_quiet`.
 - **Retries**: `http.Client.Retry` (4 intentos, backoff 250 ms→4 s, deadline 120 s,
-  `Retry-After` ≤ 5 s). El router ya hace failover interno: un turno con tool call puede tardar
+  `Retry-After` ≤ 5 s). El router puede hacer failover interno: un turno con tool call puede tardar
   >30 s; no reducir timeouts agresivamente.
 
 ### Endpoints y detalles
 
 - `GET /models`: catálogo. El soporte de tools se detecta en `supported_parameters`
   (no existe `supports_tools` como campo fiable). `ready` viene de `execution_status == "ready"`.
-  Hay ~318 modelos / ~96 ready / ~51 ready+tools; virtuals `auto`, `auto:<profile>`, `fusion`.
+  El catálogo y los perfiles virtuales (`auto`, `auto:<profile>`, `fusion`) dependen del router.
 - `POST /chat/completions`:
   - mensajes con `tool_calls` / `tool_call_id` (omit empty);
   - `stream: true` envía chunks SSE con `delta.content` y `delta.tool_calls` fragmentados;
@@ -149,7 +149,6 @@ Errores de config/key salen por `FlmError` con mensaje legible y exit code 1.
   - headers útiles: `X-Routed-Via`, `X-Request-Id` (se muestran en UI/CLI);
   - los modelos pueden devolver múltiples tool calls; el worker los ejecuta en orden y reinyecta
     resultados como rol `tool`.
-- Headers opcionales del router: `X-FreeLLM-Task-Type`, `X-FreeLLM-Cache: on|off`.
 - Límite de pasos del agente: 8 iteraciones por turno; al exceder se emite `TurnError`.
 
 ### Uso de tokens
@@ -181,7 +180,7 @@ Anchos: `line_w = cols - 8` (interior del transcript tras root `2×1` + transcri
 `body_cols = line_w - 4 = cols - 12` para el prefijo máximo `  │ `/`  ⎿ ` (4 cols). Las tarjetas y
 edges se dibujan a `line_w`; el contenido de tool card a `body_cols - 2`.
 
-Markdown soportado (estilo oh-my-pi):
+Markdown soportado:
 
 - **Tipografía bold**: `text`, `you`, `assistant`, listas y celdas usan `#FAFAFA` + bold; la
   jerarquía visual usa pills/barras/reglas, no tamaño de fuente.
@@ -325,7 +324,7 @@ blood build -o flm
 | Intro demasiado largo / CI | `FLM_NO_INTRO=1` o enviar cualquier tecla. |
 | No aparecen tools en modelos | El router expone `supported_parameters: ["tools"]`; `model_has_tools` también acepta `supports_tools`. |
 | Worker no compila por servicio | Un `fork` no puede usar servicios no-shareable (p. ej. `std.sys.Env`); usar `std.sys.command("sh")` u otro patrón. |
-| TLS con `*.ygg` falla | Verificar trust bundle (CA Caddy presente) y que `tls.Unaudited` esté en `provide`. |
+| TLS con CA interna falla | Verificar trust bundle (CA del router presente) y que `tls.Unaudited` esté en `provide`. |
 | Modelos colgados en loading | El ticker requiere `std.sys.Clock` en `needs` de `run_tui` y `main.run`. |
 
 ## 11. Referencias internas
