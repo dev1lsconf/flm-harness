@@ -70,6 +70,23 @@ test "intro timeline stays within bounds" {
     assert COMPACT_W < LOGO_W && COMPACT_H < LOGO_H
 }
 
+test "intro ignores focus/mouse noise and early launch keys" {
+    let focus = [0u8; 256]
+    focus[0] = 0x1Bu8
+    focus[1] = 0x5Bu8
+    focus[2] = 0x49u8
+    assert !intro_input_should_skip(focus, 3i64, 20u64)
+    focus[2] = 0x4Fu8
+    assert !intro_input_should_skip(focus, 3i64, 20u64)
+    focus[2] = 0x3Cu8
+    assert !intro_input_should_skip(focus, 12i64, 20u64)
+    let key = [0u8; 256]
+    key[0] = 0x20u8
+    assert !intro_input_should_skip(key, 1i64, 2u64)
+    assert intro_input_should_skip(key, 1i64, 20u64)
+    assert !intro_input_should_skip(key, 0i64, 20u64)
+}
+
 test "ascii look modes and mono tint" {
     assert glyph_for_pattern(0x00BFu32, LOOK_BRAILLE) == 0x28BFu32
     assert glyph_for_pattern(0x0001u32, LOOK_BLOCKS) == 0x2598u32

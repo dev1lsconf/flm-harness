@@ -107,6 +107,10 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Fixed
 
+- **Intro ya no se salta con eventos de terminal**: `run_intro` ignora secuencias de foco
+  (`ESC[I`/`ESC[O`), mouse SGR/X10, reportes de terminal y teclas residuales de lanzamiento en los
+  primeros ~200 ms; antes cualquier byte (p. ej. focus-in de TUIOS) lo cancelaba al instante.
+  También usa fallback `120×40` si `Host.size()` reporta `0×0`.
 - Tool calls consecutivas ya no generan líneas en blanco entre sí.
 - El worker no puede dejar el progreso de models colgado: el spinner lo anima el ticker.
 - Los marcadores markdown sin cerrar durante streaming se muestran literales (sin parpadeo).

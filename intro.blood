@@ -64,6 +64,49 @@ priv fn env_lower(name: str) -> str needs { std.sys.Env } {
     }
 }
 
+priv fn intro_input_is_noise(buf: [u8; 256], n: u64) -> bool {
+    if n == 0u64 {
+        return true
+    }
+    let b0: u8 = buf[0]
+    if b0 != 0x1Bu8 || n < 2u64 {
+        return false
+    }
+    let b1: u8 = buf[1]
+    if b1 == 0x5Du8 {
+        return true
+    }
+    if b1 != 0x5Bu8 || n < 3u64 {
+        return false
+    }
+    let b2: u8 = buf[2]
+    if b2 == 0x49u8 || b2 == 0x4Fu8 {
+        return true
+    }
+    if b2 == 0x3Cu8 || b2 == 0x4Du8 || b2 == 0x3Fu8 || b2 == 0x3Eu8 {
+        return true
+    }
+    if n >= 6u64 && b2 == 0x32u8 && buf[3] == 0x30u8 && (buf[4] == 0x30u8 || buf[4] == 0x31u8) && buf[5] == 0x7Eu8 {
+        return true
+    }
+    let last: u8 = buf[n - 1u64]
+    if last == 0x52u8 || last == 0x6Eu8 || last == 0x63u8 || last == 0x74u8 {
+        return true
+    }
+    false
+}
+
+pub fn intro_input_should_skip(buf: [u8; 256], got: i64, frame: u64) -> bool {
+    if got <= 0i64 || frame < 6u64 {
+        return false
+    }
+    let n: u64 = got.to_u64()
+    if intro_input_is_noise(buf, n) {
+        return false
+    }
+    true
+}
+
 priv fn parse_look() -> u8 needs { std.sys.Env } {
     let l = env_lower("FLM_INTRO_LOOK")
     if l == "blocks" {
@@ -281,8 +324,8 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
         return
     }
     let size = h.size()
-    let cols: u64 = size.ws_col.to_u64()
-    let rows: u64 = size.ws_row.to_u64()
+    let cols: u64 = if size.ws_col == 0u16 { 120u64 } else { size.ws_col.to_u64() }
+    let rows: u64 = if size.ws_row == 0u16 { 40u64 } else { size.ws_row.to_u64() }
     let use_large: bool = cols >= LARGE_W + 6u64 && rows >= LARGE_H + 7u64
     let use_big: bool = cols >= LOGO_W + 4u64 && rows >= LOGO_H + 7u64
     let use_compact: bool = cols >= COMPACT_W + 2u64 && rows >= COMPACT_H + 6u64
@@ -369,16 +412,21 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
         }
         if reduced {
             let deadline: u64 = h.now() + 1_200_000_000u64
-            let got: i64 = h.read(deadline, mut buf)
-            if got != 0i64 {
-                break
+            while h.now() < deadline {
+                let got: i64 = h.read(deadline, mut buf)
+                if got <= 0i64 {
+                    break
+                }
+                if intro_input_should_skip(buf, got, 20u64) {
+                    break
+                }
             }
             break
         }
         if fi + 1u64 < total {
             let deadline: u64 = h.now() + FRAME_NS
             let got: i64 = h.read(deadline, mut buf)
-            if got != 0i64 {
+            if intro_input_should_skip(buf, got, frame) {
                 break
             }
         }

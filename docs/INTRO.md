@@ -57,9 +57,11 @@ lockup braille se usa en el menú principal de la TUI.
     `cols >= 64 && rows >= 15`, Compact si `cols >= 48 && rows >= 12`; si nada cabe retorna sin
     dibujar. El menú elige Large si `rows >= 40 && cols >= 86`, Standard si
     `rows >= 36 && cols >= 70`, Compact en otro caso.
-12. **Accesibilidad**: `FLM_NO_INTRO=1` omite el intro; `FLM_REDUCED_MOTION=1` muestra un frame
-    final estático (sin decode/gloss/outro) durante ~1.2 s o hasta cualquier tecla; cualquier tecla
-    cancela la animación normal.
+12. **Accesibilidad y entrada**: `FLM_NO_INTRO=1` omite el intro; `FLM_REDUCED_MOTION=1` muestra un
+    frame final estático (sin decode/gloss/outro) durante ~1.2 s o hasta cualquier tecla; cualquier
+    tecla real cancela la animación normal. El loop ignora eventos de terminal que no son teclas
+    (focus-in/out `ESC[I`/`ESC[O`, mouse SGR/X10, respuestas OSC/CSI) y teclas residuales de
+    lanzamiento durante los primeros ~200 ms; si el host reporta tamaño `0×0` usa `120×40`.
 13. **Menú principal** (`tui_app.blood`): lockup braille responsive + filas `menu_entry` con
     descripción alineada (`abrir chat`, `catálogo de modelos`, `permitir escritura`, …), banda
     `select_bg` en la selección, checkbox `[x]`/`[ ]` y pie `key_hints_line` con keycaps. En Home el

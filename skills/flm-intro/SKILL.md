@@ -45,8 +45,10 @@ Look/theme env: `FLM_INTRO_LOOK=braille|blocks|dots|ascii` (glyph mapping via
   `DROP_RAMP` (deep maroon → arterial → bone highlight); word gradient via `WORD_RAMP`.
 - Timeline constants must stay ordered and `< TOTAL_FRAMES`; guard all `u64` subtractions
   (e.g. wave fade before `WAVE_START`, outro span) — Blood traps integer overflow.
-- Any key skips; `FLM_NO_INTRO=1` omits; `FLM_REDUCED_MOTION=1` shows the steady final frame for
-  ~1.2 s and exits on timeout or key; non-TTY or too-small terminals return early. Intro sizes:
+- Skip only on real key input via `intro_input_should_skip` (ignores focus/mouse/CSI reports and
+  launch keys during the first 6 frames); `FLM_NO_INTRO=1` omits; `FLM_REDUCED_MOTION=1` shows
+  the steady final frame for ~1.2 s and exits on timeout or key; non-TTY or too-small terminals
+  return early; `Host.size()` 0×0 falls back to 120×40. Intro sizes:
   large `cols >= LARGE_W+6 && rows >= LARGE_H+7`, standard `cols >= LOGO_W+4 && rows >= LOGO_H+7`,
   compact `cols >= COMPACT_W+2 && rows >= COMPACT_H+6`.
 - Home menu picks large lockup at `rows >= 40 && cols >= 86`, standard at `rows >= 36 && cols >= 70`,
