@@ -19,7 +19,9 @@ description: Add or modify agent tools, ToolPolicy permission gates, the headles
 
 - `write_file` and `run_command` are **OFF by default**; gate inside `dispatch_tool` using
   `policy.write` / `policy.shell`; denied tools return a readable error string to the model, never
-  execute.
+  execute. En la TUI, con `write` activo, el worker emite `ToolApproval` y espera una decisión
+  (`JobKind.ToolDecision` 1/2/3) antes de ejecutar `write_file`; rechazar devuelve un error legible
+  sin tocar el disco.
 - `run_command` uses `std.sys.command("sh")` + `-c` (not `shell_command`) because `std.sys.Env`
   is not shareable inside a `fork` worker.
 - Validate paths / arguments at tool boundary; do not construct shell strings from unvalidated

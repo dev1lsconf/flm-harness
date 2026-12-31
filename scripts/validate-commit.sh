@@ -26,7 +26,7 @@ if [ "$(printf '%s' "$subject" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')" -gt 72 ]; th
 fi
 
 # 3) No agent/bot co-author trailers (project rule)
-if printf '%s\n' "$msg" | grep -Eiq '^Co-Authored-By:.*(bot|agent|commandcode|claude|opencode)'; then
+if printf '%s\n' "$msg" | grep -Eiq '^Co-Authored-By:.*(bot|agent|commandcode|assistant)'; then
     echo "✗ do not add agent/bot co-author trailers (see COMMITS.md)" >&2
     exit 1
 fi

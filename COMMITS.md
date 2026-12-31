@@ -18,8 +18,8 @@ Ejemplos:
 ```
 🎬 feat(intro): add falling drop prelude with splash sync
 💬 feat(chat): render markdown code fences with gutter
-🐛 fix(freellm): capture usage from trailing SSE chunk
-📝 docs(guide): document Yggdrasil tunnel and retry policy
+🐛 fix(router): capture usage from trailing SSE chunk
+📝 docs(guide): document private IPv6 transport and retry policy
 🧠 chore(skills): add flm-tui official project skill
 🩸 style(tui): switch accent to Blood dc1f3a and pulse composer
 ```
@@ -39,7 +39,7 @@ Ejemplos:
 | 🚑 | `fix` | Hotfix urgente / bloqueante | `🚑 fix(main): restore clock wiring` |
 | 📝 | `docs` | README, guía, comentarios de documentación | `📝 docs(readme): add architecture diagram` |
 | ✅ | `test` | Tests nuevos o ajustes de tests | `✅ test(tui): cover markdown inline spans` |
-| 🧠 | `chore` | Skills oficiales del proyecto, guías para agentes | `🧠 chore(skills): add flm-freellmapi skill` |
+| 🧠 | `chore` | Skills oficiales del proyecto, guías para agentes | `🧠 chore(skills): add flm-router skill` |
 | 🔧 | `chore` | Mantenimiento, scripts, configuración no-build | `🔧 chore(repo): add commit validator script` |
 | 📦 | `build` | `package.blood`, lockfile, binario, toolchain | `📦 build(deps): pin tui 0.1.0` |
 | 🚀 | `ci` | Pipelines, checks automáticos | `🚀 ci: run blood check/test/lint` |
@@ -54,7 +54,7 @@ Ejemplos:
 
 ## Scopes recomendados
 
-`cli`, `tui`, `chat`, `intro`, `pool`, `models`, `tools`, `agent`, `freellm`, `http`, `tls`,
+`cli`, `tui`, `chat`, `intro`, `pool`, `models`, `tools`, `agent`, `router`, `http`, `tls`,
 `config`, `docs`, `guide`, `changelog`, `skills`, `commits`, `build`, `deps`, `lint`.
 
 ## Reglas para el cuerpo (opcional)
@@ -62,7 +62,7 @@ Ejemplos:
 Separado por una línea en blanco del subject. Explicar **qué** y **por qué**, no repetir el diff:
 
 ```
-🐛 fix(freellm): capture usage from trailing SSE chunk
+🐛 fix(router): capture usage from trailing SSE chunk
 
 The router emits a usage-only chunk with an empty choices array before
 [DONE]. Previously it was skipped; now it feeds the TUI statusline.

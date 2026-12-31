@@ -49,14 +49,15 @@ any-key skip.
 
 - Add user-visible changes under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog:
   Added/Changed/Fixed/Security).
-- Version lives in `package.blood` (`version: "0.1.0"`) and UI strings (`flm-harness 0.1.0` in
+- Version lives in `package.blood` (`version: "0.1.0"`) and UI strings (`FLM 0.1.0` in
   `tui_app.blood` / `intro.blood` / README). If bumping, update all occurrences and tests
   together, then move `[Unreleased]` to `[x.y.z] - YYYY-MM-DD`.
 
 ## Release checklist
 
 1. `blood check && blood test && blood lint` clean.
-2. `blood build -o flm`; binary size ~2.9 MB; install to `~/.local/bin/flm`.
+2. `blood build -o flm`; binary size ~3.0 MB; install atomically to `~/.local/bin/flm` (rename
+   over a running binary).
 3. tmux smoke: intro → modal → Chat `/help` → quit.
 4. `git status` clean; commits follow `COMMITS.md`; no co-author bot trailer.
 5. `CHANGELOG.md` updated; `README.md`/`docs/GUIDE.md` consistent with behavior.

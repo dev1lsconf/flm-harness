@@ -5,15 +5,17 @@ desarrollo, testing, extensión y operación. Para inicio rápido ver [`README.m
 
 ## 1. Visión general
 
-`flm-harness` es un cliente de agentes LLM escrito íntegramente en Blood que combina:
+**FLM** (*Fast · Lean · Minimal*) es un harness de agentes escrito íntegramente en Blood que combina:
 
-- un **router HTTP** compatible con OpenAI sobre IPv6 privado/TLS,
-- un **loop de tools** (`read_file`, `list_dir`, `write_file`, `run_command`),
+- un **router HTTP** compatible con OpenAI sobre IPv6 privado/TLS (o HTTP local),
+- un **loop de tools** (`read_file`, `list_dir`, `write_file`, `run_command`) con aprobación de
+  escritura y **panel lateral de archivo/diff**,
 - una **TUI full-screen** minimalista con identidad Blood,
-- un **intro animado** con gota braille, impacto radial, lockup braille halftone/dither,
-  gloss sweep y fade de salida.
+- un **intro animado** con gota braille, impacto radial + chispas, lockup braille
+  halftone/dither, ambiente de lluvia/motas, gloss doble y fade de salida.
 
-Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
+Se compila a un binario único (`flm`, ~3.0 MB) sin dependencias de runtime.
+Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 
 ## 2. Arquitectura
 
@@ -22,28 +24,30 @@ Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
 │  CLI: flm | tui | models | chat | agent | help                    │
 │  provide { Host, PoolTasks, Libc, ExitCleanup, terminal.*,        │
 │            http.DnsLookup, tls.Unaudited, http.tls.Live,          │
-│            http.Client.Reactor(allow_private_ips), Retry }        │
+│            http.Client.Reactor(allow_private_ips, allow_http),    │
+│            Retry }                                                │
 └───────────────┬───────────────────────────────────────────────────┘
                 │ run_tui()
                 ▼
      intro.blood (Host + Screen, alt-screen, 30fps)
                 ▼
 ┌─────────────────────────── tui_app.blood ─────────────────────────┐
-│ state: TuiState (transcript, pending, policy, scroll, spin…)      │
+│ state: TuiState (transcript, pending, policy, scroll, spin,        │
+│        files/panel, approval…)                                     │
 │ update(TuiMsg) → tui.Action (Redraw | Quit | None)                │
 │ build_display(state, cols) → Vec<DisplayLine> con StyledSpan      │
-│ draw(state, View) → header, transcript, composer, statusline      │
+│ draw(state, View) → header, transcript/panel, composer, status    │
 │                                                                   │
 │ scope {                                                           │
 │   fork worker_loop: recv Job → run_job / list_models              │
-│        run_job: stream_complete (SSE) → tool dispatch → loop      │
+│        run_job: stream_complete (SSE) → tool dispatch/approval    │
 │        emite TuiMsg por Channel + WakeChannel                     │
 │   fork ticker_loop: Clock.sleep(80ms) → TuiMsg.Tick               │
 │ }                                                                 │
 └───────┬───────────────────────────────┬───────────────────────────┘
         │ http.Client                  │ tools.blood
         ▼                              ▼
- freellm.blood                 read_file / list_dir / write_file /
+ router.blood                  read_file / list_dir / write_file /
  (models, complete,            run_command (ToolPolicy gates)
   stream_complete SSE)         config.blood (config + api-key)
 ```
@@ -54,13 +58,13 @@ Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
 | --- | --- |
 | `main.blood` | Parseo CLI, wiring de servicios y `provide` root. |
 | `config.blood` | `Config` desde `config.json`, `load_api_key`. |
-| `freellm.blood` | Cliente HTTP compatible con OpenAI (`models`, `complete`, `stream_complete`, `usage`). |
+| `router.blood` | Cliente HTTP compatible con OpenAI (`models`, `complete`, `stream_complete`, `usage`). |
 | `tools.blood` | Schemas y dispatch de herramientas; `ToolPolicy { write, shell }`. |
 | `agent.blood` | Loop headless usado por `flm agent`. |
-| `tui_app.blood` | Estado TUI, reducer, renderer markdown, layout, worker y ticker. |
-| `ascii_logo.blood` | Lockup braille FLM: geometría wordmark, gota halftone/dither, hash y paleta. |
-| `intro.blood` | Renderer raw del intro (decode, gloss sweep, onda braille) y timeline. |
-| `*_tests.blood` | Suite offline (config, freellm, tools, agent, tui, intro). |
+| `tui_app.blood` | Estado TUI, reducer, renderer markdown, panel/aprobación, layout, worker y ticker. |
+| `ascii_logo.blood` | Lockup braille FLM: geometría wordmark, gota halftone/dither, look modes, hash y paleta. |
+| `intro.blood` | Renderer raw del intro (ambiente, decode, gloss doble, onda, tagline, look/tema) y timeline. |
+| `*_tests.blood` | Suite offline (config, router, tools, agent, tui, intro). |
 
 ## 3. Toolchain y build
 
@@ -125,8 +129,9 @@ Errores de config/key salen por `FlmError` con mensaje legible y exit code 1.
 
 ### Transporte
 
-- **IPv6 privado**: direcciones no globales → `http.Client.Reactor` con
-  `allow_private_ips: true`.
+- **IPv6 privado / local**: direcciones no globales → `http.Client.Reactor` con
+  `allow_private_ips: true`; `allow_http: true` habilita routers OpenAI-compatible servidos por
+  `http://` local (p. ej. mock o servidor en loopback).
 - **TLS**: `http.tls.Live` + `tls.Unaudited` (TLS puro de Blood). El bundle del sistema debe
   incluir la CA del router si es interna; `tls.awslc` quedó descartado por el build FFI en este
   entorno.
@@ -164,15 +169,25 @@ statusline`.
 
 - `TuiState`: `model`, `cwd`, `transcript`, `input`, `pending`, `busy`, `status`, `policy`,
   `scroll`, `spin`, `turn_spin`, `tool_running`, `last_tokens`, `last_ms`, pantalla, cursor de
-  menú/models, `expand_tools`, `prompt_history`, `history_pos`, `history_draft`.
+  menú/models, `expand_tools`, `prompt_history`, `history_pos`, `history_draft`, `files`,
+  `file_idx`, `panel_open`, `panel_mode`, `panel_scroll`, `approval_active`, `approval_path`,
+  `approval_diff`, `approval_added`, `approval_removed`, `approval_auto`.
 - Historial de prompts: `prompt_history` guarda cada prompt enviado (sin duplicar consecutivos);
   con el input vacío `↑` recuerda el último y navega hacia atrás, `↓` avanza y al pasar el final
   restaura `history_draft`; enviar, `esc` o `/clear` resetean `history_pos`. `PgUp/PgDn` conserva
   el scroll del transcript.
 - `TuiMsg`: `Redraw`, `Tick`, `Delta`, `TurnDone`, `TurnError`, `ToolStarted`, `ToolFinished`,
-  `ModelsLoaded`, `ModelsError`.
+  `ToolApproval`, `FilePreview`, `ModelsLoaded`, `ModelsError`.
+- Aprobación: `ToolApproval` activa el modal con `y` (aprobar), `n`/`esc` (rechazar) y `a`
+  (aprobar siempre en el turno, setea `approval_auto`). `handle_event` intercepta esas teclas
+  antes que las pantallas (salvo `Ctrl-C`) y envía un `JobKind.ToolDecision` con `Job.decision`
+  1/2/3 por el mismo canal de jobs; el worker espera en `wait_decision(jobs)` antes de llamar a
+  `dispatch_tool` para `write_file`. `Job.approve_all` transporta `approval_auto` en los turnos
+  siguientes.
 - El reducer `update()` es puro/simple y devuelve `tui.Action`; los tests lo ejercitan directo.
-- `handle_event()` mapea teclas por pantalla; `Ctrl-C` sale; `Ctrl-O` alterna `expand_tools`.
+- `handle_event()` mapea teclas por pantalla; `Ctrl-C` sale; `Ctrl-O` alterna `expand_tools`;
+  `Ctrl-B` oculta/muestra el panel, `Ctrl-T` alterna `DIFF`/`FILE`, y con input vacío
+  `Ctrl-U`/`Ctrl-D` hacen scroll del panel.
 
 ### Renderer de chat (`build_display`)
 
@@ -218,6 +233,15 @@ Bloques de transcript:
   líneas con `  ⎿ ` / `    `; cierre `╰───`. Si corre, `tool_running` pinta spinner y borde acento.
 - **Error**: tarjeta `╭─ ✗ error ───` con borde/texto rojos y cuerpo `│ `.
 - **Sistema/hint/result**: prefijo de rol (`· `, `  `), texto overlay/subtext.
+- **Panel de archivo/diff**: con `cols >= 108` (`PANEL_MIN_COLS`) Chat divide transcript y panel
+  (ancho `38%` clamped `36..64`, `border: .LeftThin`, padding `1×0`): header `✎ ruta +N −M  DIFF`
+  (o `FILE`), contenido con `preview_diff_lines` (`+` teal, `-` rojo, contexto subtext) o
+  `preview_content_lines` (números de línea overlay + código), scroll por `panel_scroll` y footer
+  de atajos. El transcript se renderiza con `build_display_inner(s, cols - panel_w, cols)` para
+  wrappear al ancho restante; en terminales angostos `build_display` agrega una tarjeta inline
+  con el diff/archivo (hasta 18 líneas + hint). El modal de aprobación (`draw_approval`) usa
+  `v.overlay("approval", ...)` centrado, se dimensiona al diff (cap por `rows`) y muestra keycaps
+  `y`/`n`/`a`.
 
 Streaming:
 
@@ -235,7 +259,9 @@ Streaming:
 - Chat: transcript `justify: .End`, composer redondeado con padding `1×1` y borde que pulsa
   (`#5A1520` ↔ `#52525B`) mientras `busy`; statusline con pill del modelo, cwd bold, `write`/
   `shell` `ON` en ámbar y spinner/`● ready` a la derecha. Se inserta un spacer entre todos los
-  bloques del transcript.
+  bloques del transcript. Con panel abierto, `v.row` contiene transcript (`Fill`) + panel
+  (`fixed`); el ancho del panel se calcula antes de `build_display_inner` para que el wrap del
+  transcript sea exacto.
 - Alturas: `view_h = rows - 10` en Chat (header 1 + divider 1 + composer 5 + status 1 + padding
   vertical 2); `draw_models` usa `rows - 5` y descuenta header/hint.
 - Modal Home: card `#111113` con borde `#52525B`; lockup braille responsive (`74×10` si
@@ -252,9 +278,12 @@ Streaming:
 - El worker (`fork`) no puede tocar servicios no-shareable: por eso `run_command` usa
   `std.sys.command("sh")` + `-c` en vez de `shell_command` (`std.sys.Env` bloqueaba el fork).
 - El ticker (`ticker_loop`) duerme con `std.sys.Clock.sleep(std.time.nanos(80_000_000))` y envía
-  `TuiMsg.Tick`; el reducer solo devuelve `Redraw` si `busy` o hay carga de Models. Al cerrar la
-  TUI se cierran `jobs` e `inbox`, los forks terminan y se liberan sinks/canales.
+  `TuiMsg.Tick`; el reducer solo devuelve `Redraw` si `busy`, si Models está cargando o en Home
+  cada 4 ticks (pulso de la gota). Al cerrar la TUI se cierran `jobs` e `inbox`, los forks
+  terminan y se liberan sinks/canales.
 - `WakeChannel` + `Waker` despiertan el loop de la TUI para cada mensaje o tick.
+- `update(.Tick)` devuelve `Redraw` si `busy`, si Models está cargando, o en Home cuando
+  `(spin % 4) == 0` (~3 fps) para el pulso del highlight de la gota; en el resto no redibuja.
 
 ## 7. Herramientas y seguridad
 
@@ -267,6 +296,9 @@ Streaming:
 
 - Activación: `/write`, `/shell` en chat; `space` sobre el item en Home; flags `--write`/`--shell`
   en `flm agent`.
+- Con `write` activo, la TUI pide **aprobación por escritura** (`y`/`n`/`a`) mostrando un diff
+  antes de ejecutar `write_file`; `a` auto-aprueba el resto del turno y los siguientes mientras
+  `approval_auto` siga activo (se guarda en `TuiState`). El `run_command` headless no cambia.
 - Si una tool está denegada, el resultado devuelto al modelo explica el motivo; no se ejecuta.
 - No hay eval de strings de usuario en shell fuera de `run_command`; el binario no abre red más
   allá de los endpoints configurados.
@@ -302,10 +334,12 @@ Streaming:
 ### Añadir animación al intro
 
 Ver [`docs/INTRO.md`](INTRO.md). Puntos clave: `DROP_FRAMES`/`IMPACT_FRAME`, `REVEAL_START`/
-`REVEAL_END`, `WAVE_START`, `GLOSS_START`/`GLOSS_END`, `PULSE_FRAME`, `TAGLINE_FRAME`,
-`HINT_FRAME`, `OUTRO_START`, `TOTAL_FRAMES`; geometría y colores en `ascii_logo.blood`
-(`build_logo`, `build_logo_large`, `LogoCell.rank` radial, `wave_glyph`, `mix_rgb`).
-`FLM_REDUCED_MOTION=1` muestra el frame final estático ~1.2 s.
+`REVEAL_END`, `WAVE_START`, `GLOSS_START`/`GLOSS_END`, `GLOSS2_START`/`GLOSS2_END`,
+`PULSE_FRAME`, `TAGLINE_FRAME`, `HINT_FRAME`, `OUTRO_START`, `TOTAL_FRAMES`; geometría, look
+modes y colores en `ascii_logo.blood` (`build_logo`, `build_logo_large`, `glyph_for_pattern`,
+`tint_rgb`, `LogoCell.rank` radial, `wave_glyph`, `mix_rgb`). `FLM_INTRO_LOOK=braille|blocks|dots|ascii`
+y `FLM_INTRO_THEME=arterial|mono` ajustan glifo y paleta; `FLM_REDUCED_MOTION=1` muestra el frame
+final estático ~1.2 s.
 
 ## 9. Calidad y checklist de PR/commit
 
@@ -333,6 +367,8 @@ blood build -o flm
 | `Text file busy` al instalar `flm` | Un proceso `flm` viejo retiene el binario: `pkill -x flm` y reinstalar. |
 | Intro demasiado largo / CI | `FLM_NO_INTRO=1` o enviar cualquier tecla. |
 | Reduced motion / accesibilidad | `FLM_REDUCED_MOTION=1` muestra el frame final estático ~1.2 s. |
+| Intro distinto en terminal sin braille | Probar `FLM_INTRO_LOOK=blocks|dots|ascii`; `FLM_INTRO_THEME=mono` para paleta monocroma. |
+| Router local sobre `http://` | `main.blood` habilita `with_allow_http(true)` en `Client.Reactor`; verificar `baseURL`/`modelsAPI` con `/v1`. |
 | No aparecen tools en modelos | El router expone `supported_parameters: ["tools"]`; `model_has_tools` también acepta `supports_tools`. |
 | Worker no compila por servicio | Un `fork` no puede usar servicios no-shareable (p. ej. `std.sys.Env`); usar `std.sys.command("sh")` u otro patrón. |
 | TLS con CA interna falla | Verificar trust bundle (CA del router presente) y que `tls.Unaudited` esté en `provide`. |
@@ -341,7 +377,8 @@ blood build -o flm
 ## 11. Referencias internas
 
 - [`README.md`](../README.md) — overview y quick start.
-- [`docs/INTRO.md`](../docs/INTRO.md) — intro y propuestas.
+- [`docs/BRAND.md`](BRAND.md) — marca FLM (Fast, Lean, Minimal), lockup, paleta y microcopy.
+- [`docs/INTRO.md`](../docs/INTRO.md) — intro, look/tema y timeline.
 - [`COMMITS.md`](../COMMITS.md) — convención y leyenda de commits.
 - [`CHANGELOG.md`](../CHANGELOG.md) — cambios.
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md) — flujo de contribución.

@@ -8,6 +8,30 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
+- **Branding FLM** (`docs/BRAND.md`): **FLM = Fast · Lean · Minimal**; tagline unificada
+  `FLM 0.1.0 · Fast · Lean · Minimal` en intro y Home, `FLM` en el lockup/README y `⢿ flm` en el
+  header; paleta, lockup, voz y microcopy documentados. `flm help` abre con la marca.
+- **Panel lateral de archivo/diff + aprobación** (`tui_app.blood`):
+  - modal centrado de aprobación para `write_file` (`y` aprobar, `n`/`esc` rechazar, `a` aprobar
+    siempre) con diff `+`/`-`, contadores y atajos; el worker espera `JobKind.ToolDecision` y
+    solo escribe tras aprobar;
+  - panel lateral 60/40 cuando `cols >= 108` (`PANEL_MIN_COLS`) con header `✎ ruta +N −M [DIFF]`,
+    modo `DIFF`/`FILE`, números de línea, wrap y scroll; fallback a tarjeta inline en terminales
+    angostos; `ctrl+b` ocultar/mostrar, `ctrl+t` diff/archivo, `ctrl+u`/`ctrl+d` scroll;
+  - `build_diff(before, after)` (prefijo/sufijo + contexto), `TuiMsg.ToolApproval`/`FilePreview`,
+    `FilePreview` cache por ruta y `approval_auto` persistido en `TuiState`/`Job`.
+- **Intro ambient pack + look/tema + Home animado**:
+  - gota a 12 frames, impacto con anillo + 28 sparkles, lluvia braille de fondo (18 columnas),
+    16 motas flotantes, gloss doble (arterial + contra-direccional), pulso más marcado, tagline
+    escalonada carácter por carácter y timeline de 90 frames (~3 s) con hold final;
+  - `FLM_INTRO_LOOK=braille|blocks|dots|ascii` (`glyph_for_pattern`) y
+    `FLM_INTRO_THEME=arterial|mono` (`tint_rgb`); `FLM_REDUCED_MOTION=1` sigue mostrando el frame
+    final estático;
+  - Home pulsa el highlight de la gota en idle (ticker `Redraw` cada 4 ticks ≈ 3 fps).
+- **Router genérico**: módulo del router renombrado a `router.blood` (con `router_tests.blood`) y
+  skill `flm-router`; `config.json` y tests con ejemplo neutro `openai-compatible`; eliminados
+  headers específicos de proveedor; `Client.Reactor` habilita `allow_http: true` para routers
+  `http://` locales además de IPv6 privado/TLS.
 - **Intro ASCII renovado** (`ascii_logo.blood`, `intro.blood`): preludio de gota braille `⢿` con
   estela e impacto/onda radial; reveal radial con easing y flash; lockup braille responsive
   (`74×10`/`60×8`/`46×6`); gloss sweep con `smoothstep`, onda braille animada, pulso de la gota,
@@ -73,7 +97,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - **Padding horizontal**: root a `2×1` y dos columnas extra en header, transcript, Models y
   statusline; el prompt `❯` del transcript queda alineado con el interior del composer y el wrap
   del chat usa `cols - 12`.
-- `freellm.blood`: `CompletionOutcome` ahora incluye `usage` capturado del chunk SSE final;
+- `router.blood`: `CompletionOutcome` ahora incluye `usage` capturado del chunk SSE final;
   `Usage` deriva `std.Eq`.
 - `TuiMsg.TurnDone` incluye `elapsed_ms` y `tokens`; el worker mide duración y suma tokens por
   turno.
@@ -104,4 +128,4 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
   lockup braille `FLM`, paleta BloodUI zinc + acento Blood `#DC1F3A`, composer redondeado,
   statusline sobria, conversación `❯`/`⏺` con tool calls colapsables y `ctrl+o`.
 - Intro animado ASCII con lockup braille `FLM` y reveal; skippable con tecla o `FLM_NO_INTRO=1`.
-- Suite de tests offline (config, freellm, tools, agent, TUI, intro) y `blood lint` limpio.
+- Suite de tests offline (config, router, tools, agent, TUI, intro) y `blood lint` limpio.

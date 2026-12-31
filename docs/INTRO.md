@@ -1,10 +1,10 @@
-# Intro ASCII / animado y lockup FLM
+# Intro animado y lockup FLM
 
 El intro se reproduce antes de `tui.run` en alt-screen raw con `terminal.Host` +
-`terminal.Screen` (diff encoder nativo), a 30 fps (`FRAME_NS = 33 ms`), 78 frames (~2.6 s). El
-mismo lockup braille se usa en el menú principal de la TUI.
+`terminal.Screen` (diff encoder nativo), a 30 fps (`FRAME_NS = 33 ms`), 90 frames (~3 s). El mismo
+lockup braille se usa en el menú principal de la TUI.
 
-![Lockup braille FLM al final del intro](../assets/intro.png)
+![Lockup braille FLM al final del intro](assets/intro.png)
 
 ## Implementado
 
@@ -23,60 +23,80 @@ mismo lockup braille se usa en el menú principal de la TUI.
    centro del lockup (eje Y pesado ×2 por la relación de aspecto de celda) y `ease_out_cubic` al
    fijar cada celda. Las celdas sin fijar muestran ruido braille que se densifica; al fijarse emiten
    un flash `FLASH_RGB` que decae en 8 frames.
-5. **Preludio de gota**: frames 0–10 una gota braille `⢿` cae desde el borde superior al centro
-   del lockup con easing `t²`, dejando una estela de puntos `⠄`; al impactar (`IMPACT_FRAME=10`)
-   un anillo de puntos se expande durante 14 frames (radio con `ease_out_cubic`, puntos filtrados
-   por hash) mientras arranca el reveal radial.
-6. **Timeline** (`intro.blood`):
+5. **Preludio de gota + impacto**: frames 0–12 una gota braille `⢿` cae desde el borde superior al
+   centro del lockup con easing `t²`, dejando una estela de puntos `⠄`; al impactar
+   (`IMPACT_FRAME = 12`) un anillo de puntos se expande (16 frames) y 28 chispas salen disparadas
+   (28 frames, gravedad lateral y vida cuadrática) mientras arranca el reveal radial.
+6. **Ambiente**: columnas braille tenues tipo lluvia (`paint_background`, 18 columnas × 3 celdas,
+   fade-in 18 frames) y 16 motas flotantes con parpadeo (`paint_motes`) en sangre oscura, siempre
+   detrás del lockup y apagadas en el outro.
+7. **Gloss doble y pulso**: gloss diagonal `smoothstep` (`exp(-d²/5)·0.72`) en 36–54 y un segundo
+   gloss contra-direccional en 48–66; pulso más marcado del highlight de la gota
+   (`0.12 + 0.18·sin`) desde frame 48.
+8. **Tagline escalonada**: `FLM 0.1.0 · Fast · Lean · Minimal` se revela carácter por carácter
+   (0.25 frame/carácter, color `#3F3F46 → #A1A1AA`); hint `any key to skip` con fade.
+9. **Look y tema**: `FLM_INTRO_LOOK` elige el glifo de cada patrón braille:
+   `braille` (default), `blocks` (cuadrantes `▘▝▀…`), `dots` (`·`/`•`/`●`) o `ascii` (rampa
+   `. : ; + = x X #`). `FLM_INTRO_THEME=mono` convierte colores a una rampa monocroma hueso por
+   luminancia (`tint_rgb`); `arterial` (default) mantiene la paleta Blood.
+10. **Timeline** (`intro.blood`):
 
 | Frames | Fase |
 | --- | --- |
-| 0–10 | gota `⢿` cae con estela; pantalla limpia en `#09090B` |
-| 10 | impacto: anillo radial de puntos (hasta frame 24) y arranque del reveal radial |
-| 10–44 | reveal radial con easing y flash; ruido braille en celdas pendientes |
-| 22+ | **onda braille** bajo el lockup (senos + Bayer), fade-in de 14 frames |
-| 32–50 | **gloss sweep** diagonal con `smoothstep`, mezcla hacia blanco `exp(-d²/5)·0.72` |
-| 46+ | pulso suave del highlight de la gota |
-| 46+ | tagline `flm-harness 0.1.0 · Agents · Blood` con fade de 8 frames |
-| 52+ | hint `any key to skip` con fade de 8 frames |
-| 68–77 | **outro fade**: todos los colores mezclan a `#09090B` para entrar al menú |
+| 0–12 | gota `⢿` cae con estela; fondo y motas hacen fade-in; pantalla limpia en `#09090B` |
+| 12 | impacto: anillo radial de puntos, 28 sparkles y arranque del reveal radial |
+| 12–48 | reveal radial con easing y flash; ruido braille en celdas pendientes |
+| 26+ | **onda braille** bajo el lockup (senos + Bayer), fade-in de 14 frames |
+| 36–54 / 48–66 | **gloss sweep** diagonal y segundo gloss contra-direccional |
+| 48+ | pulso del highlight de la gota |
+| 50+ | tagline escalonada `FLM 0.1.0 · Fast · Lean · Minimal` |
+| 58+ | hint `any key to skip` con fade de 8 frames |
+| 78–89 | **outro fade**: todos los colores mezclan a `#09090B` para entrar al menú |
 
-7. **Responsive**: el intro elige Large si `cols >= 80 && rows >= 17`, Standard si
-   `cols >= 64 && rows >= 15`, Compact si `cols >= 48 && rows >= 12`; si nada cabe retorna sin
-   dibujar. El menú elige Large si `rows >= 40 && cols >= 86`, Standard si
-   `rows >= 36 && cols >= 70`, Compact en otro caso.
-8. **Accesibilidad**: `FLM_NO_INTRO=1` omite el intro; `FLM_REDUCED_MOTION=1` muestra un frame
-   final estático (sin decode/gloss/outro) durante ~1.2 s o hasta cualquier tecla; cualquier tecla
-   cancela la animación normal.
-9. **Menú principal** (`tui_app.blood`): lockup braille responsive + filas `menu_entry` con
-   descripción alineada (`abrir chat`, `catálogo de modelos`, `permitir escritura`, …), banda
-   `select_bg` en la selección, checkbox `[x]`/`[ ]` y pie `key_hints_line` con keycaps.
+11. **Responsive**: el intro elige Large si `cols >= 80 && rows >= 17`, Standard si
+    `cols >= 64 && rows >= 15`, Compact si `cols >= 48 && rows >= 12`; si nada cabe retorna sin
+    dibujar. El menú elige Large si `rows >= 40 && cols >= 86`, Standard si
+    `rows >= 36 && cols >= 70`, Compact en otro caso.
+12. **Accesibilidad**: `FLM_NO_INTRO=1` omite el intro; `FLM_REDUCED_MOTION=1` muestra un frame
+    final estático (sin decode/gloss/outro) durante ~1.2 s o hasta cualquier tecla; cualquier tecla
+    cancela la animación normal.
+13. **Menú principal** (`tui_app.blood`): lockup braille responsive + filas `menu_entry` con
+    descripción alineada (`abrir chat`, `catálogo de modelos`, `permitir escritura`, …), banda
+    `select_bg` en la selección, checkbox `[x]`/`[ ]` y pie `key_hints_line` con keycaps. En Home el
+    highlight de la gota pulsa en idle (ticker redibuja cada 4 ticks ≈ 3 fps).
+
+## Variables de entorno
+
+| Variable | Valores | Efecto |
+| --- | --- | --- |
+| `FLM_NO_INTRO` | `1`/`true` | omite el intro por completo |
+| `FLM_REDUCED_MOTION` | `1`/`true` | frame final estático ~1.2 s o hasta tecla |
+| `FLM_INTRO_LOOK` | `braille` (default), `blocks`, `dots`, `ascii` | glifo de cada celda braille |
+| `FLM_INTRO_THEME` | `arterial` (default), `mono` | paleta arterial o monocroma hueso |
 
 ## Cómo ajustar
 
 - Timeline: `DROP_FRAMES`, `IMPACT_FRAME`, `REVEAL_START`, `REVEAL_END`, `WAVE_START`,
-  `GLOSS_START`, `GLOSS_END`, `PULSE_FRAME`, `TAGLINE_FRAME`, `HINT_FRAME`, `OUTRO_START`,
-  `TOTAL_FRAMES` en `intro.blood`.
+  `GLOSS_START`, `GLOSS_END`, `GLOSS2_START`, `GLOSS2_END`, `PULSE_FRAME`, `TAGLINE_FRAME`,
+  `HINT_FRAME`, `OUTRO_START`, `TOTAL_FRAMES` en `intro.blood`.
 - Geometría/colores: `ascii_logo.blood` (`build_logo`, `build_logo_large`, `word_shape`,
-  `drop_field`, `WORD_RAMP`, `DROP_RAMP`, `BAYER4`, `mix_rgb`, `hash01`, `reveal_rank`).
-- Animación: `paint_prelude`, `paint_logo_cell`, `outro_mix`, `ease_out_cubic` en `intro.blood`
-  y `wave_glyph` en `ascii_logo.blood`.
+  `drop_field`, `WORD_RAMP`, `DROP_RAMP`, `BAYER4`, `mix_rgb`, `hash01`, `reveal_rank`,
+  `glyph_for_pattern`, `tint_rgb`).
+- Animación: `paint_background`, `paint_motes`, `paint_prelude`, `paint_logo_cell`,
+  `paint_staggered`, `outro_mix`, `ease_out_cubic`, `gloss_at` en `intro.blood` y `wave_glyph` en
+  `ascii_logo.blood`.
 
 ## Propuestas para siguientes iteraciones
 
 | # | Propuesta | Impacto | Esfuerzo | Notas |
 | --- | --- | --- | --- | --- |
-| 1 | **Modos de look** (`FLM_INTRO_LOOK=ascii|braille|blocks|dots`): rampa densa de caracteres o cuadrantes `▚▞` | Alto | Medio | Alternativa ASCII clásica; reutiliza la máscara de luminancia. |
-| 2 | **ASCII shape con contornos** (`/ \ | _`) alrededor de la gota/letras | Medio | Medio | Look más artesanal para terminales sin braille. |
-| 3 | **Temas de color** (`FLM_INTRO_THEME=mono|arterial`): rampa monocroma hueso o más saturada | Bajo | Bajo | `mix_rgb`/`WORD_RAMP` ya parametrizan la paleta. |
-| 4 | **Partículas/sparkle** opcionales tras el impacto o polvo flotante tenue | Medio | Medio | Mantener densidad y contraste bajos. |
-| 5 | **Slide/crossfade intro → card del menú** (no solo fade a negro) | Medio | Medio | Requiere coordinar el primer frame de `tui.run` con el lockup del menú. |
-| 6 | **Onboarding first-run**: flag en `~/.config/flm-harness/seen-intro` | Medio | Bajo | Combinar con `--intro`/`--no-intro`. |
-| 7 | **Logo animado en Home**: pulso sutil del highlight de la gota en idle | Bajo | Medio | Requiere ticker activo solo en Home; cuidar CPU en idle. |
-| 8 | **Fondo de matriz braille** de baja opacidad con reacción al impacto | Medio | Medio | Cuidar que no compita con el lockup. |
+| 1 | **Slide/crossfade intro → card del menú** (no solo fade a negro) | Medio | Medio | Requiere coordinar el primer frame de `tui.run` con el lockup del menú. |
+| 2 | **Onboarding first-run**: flag en `~/.config/flm-harness/seen-intro` | Medio | Bajo | Combinar con `--intro`/`--no-intro`. |
+| 3 | **ASCII shape con contornos** (`/ \ | _`) alrededor de la gota/letras | Medio | Medio | Variante artesanal además de los look modes. |
 
 ## Referencias
 
-- `ascii_logo.blood` — geometría braille, dithering, paleta y helpers.
-- `intro.blood` — renderer raw, prelude, timeline, outro y reduced motion.
-- `intro_tests.blood` — lockup (standard/compact/large), mixing/hash y bounds del timeline.
+- `ascii_logo.blood` — geometría braille, dithering, look modes, paleta y helpers.
+- `intro.blood` — renderer raw, ambiente, prelude, timeline, look/theme, outro y reduced motion.
+- `intro_tests.blood` — lockup (standard/compact/large), mixing/hash, look modes y bounds del timeline.
+- [`docs/BRAND.md`](BRAND.md) — definición de marca FLM y microcopy.

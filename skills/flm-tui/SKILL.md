@@ -28,8 +28,19 @@ and structured markdown responses.
   Chat input keeps `prompt_history` / `history_pos` / `history_draft`: with empty input `↑` recalls
   the last prompt and walks back, `↓` moves forward and restores the draft past the end; submit,
   `esc` and `/clear` reset history; `PgUp/PgDn` keep transcript scroll.
+- File panel + approval: `TuiMsg.ToolApproval` shows the centered diff modal (`y` approve, `n`/`esc`
+  deny, `a` always for the turn) and stores the pending diff; `TuiMsg.FilePreview` populates
+  `TuiState.files[]`/`file_idx` and opens the side panel. `build_diff(before, after)` returns
+  prefix/suffix diff text + add/remove counts. Worker waits in `wait_decision(jobs)` for a
+  `JobKind.ToolDecision` with `Job.decision` 1/2/3 before calling `write_file`; `approve_all`
+  flows from `TuiState.approval_auto` into `Job`. Split threshold `PANEL_MIN_COLS = 108`:
+  transcript/panel render via `build_display_inner(s, cols - panel_w, cols)` (60/40, panel clamped
+  36–64); narrow terminals fall back to inline diff card in `build_display`. Panel keys:
+  `ctrl+b` toggle, `ctrl+t` diff/file, `ctrl+u`/`ctrl+d` scroll (empty input);
+  always delegate `ctrl+o`/`ctrl+c` before screen handlers, and intercept approval modal keys
+  before everything except `ctrl+c`.
 - `ticker_loop` sends `TuiMsg.Tick` every 80 ms; `update(.Tick)` must return `Redraw` **only** when
-  busy or loading models.
+  busy, loading models, or on Home every 4 ticks (~3 fps) for the drop highlight pulse.
 
 ## Invariants
 
@@ -43,8 +54,9 @@ and structured markdown responses.
   `#27272A`, border_focus `#52525B`. Keep the single blood accent.
 - Layout formulas: `line_w = cols - 8` (transcript interior), `body_cols = line_w - 4 = cols - 12`
   for the 4-col tool/code prefix, tool card content `body_cols - 2`, user bubble wrap
-  `body_cols + 2`; Chat transcript `view_h = rows - 10`; Models `body_h = rows - 5`; Home modal
-  card `cols - 6` content.
+  `body_cols + 2`; split panel outer width clamped `36..64` (38% of cols, max `cols - 56`), panel
+  inner width `panel_w - 3`; Chat transcript `view_h = rows - 10`; Models `body_h = rows - 5`; Home
+  modal card `cols - 6` content. Home tagline is `FLM 0.1.0 · Fast · Lean · Minimal`.
 - Tool policy (`write_file`, `run_command`) stays OFF by default.
 - No comments in code unless attribution or non-obvious invariant.
 

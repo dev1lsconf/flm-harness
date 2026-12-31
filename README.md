@@ -1,12 +1,13 @@
 # flm-harness
 
-**flm-harness** es un asistente de código para la terminal, escrito en **Blood** y distribuido como
-un **binario único**. Ejecutar `flm` abre una TUI full-screen para conversar con modelos
-compatibles con OpenAI mediante un router configurable, con streaming en tiempo real y
-herramientas locales (lectura/escritura de archivos y comandos) bajo permisos explícitos.
+**FLM** (*Fast · Lean · Minimal*) es un harness de agentes para la terminal, escrito en **Blood**
+y distribuido como un **binario único**. El proyecto es **flm-harness** y el comando es `flm`:
+abre una TUI full-screen para conversar con modelos compatibles con OpenAI mediante un router
+configurable, con streaming en tiempo real, herramientas locales (lectura/escritura de archivos y
+comandos) bajo permisos explícitos y un panel lateral con diff antes de escribir.
 Interfaz minimalista y oscura con identidad **Blood** (acento arterial `#DC1F3A`).
 
-![flm-harness — chat con tarjeta de tool, H1 en pill, listas, code frame, tabla GFM, diff y footer de turno](docs/assets/chat.png)
+![flm-harness — chat con panel lateral de archivo/diff, tarjeta de tool, H1 en pill, listas, code frame, tabla GFM y footer de turno](docs/assets/chat.png)
 
 ```
 ❯ Responde en espanol con un titulo markdown, una lista y un bloque de codigo
@@ -26,22 +27,30 @@ Interfaz minimalista y oscura con identidad **Blood** (acento arterial `#DC1F3A`
 
 - **Un comando, un binario**: `flm` abre la TUI; `flm models`, `flm chat`, `flm agent` y `flm help`
   siguen disponibles para scripting.
-- **Intro ASCII Blood**: gota braille con estela que cae, impacta y dispara una onda radial; el
-  lockup braille de alta resolución (gota halftone/dither + `FLM` geométrico, responsive
-  `74×10`/`60×8`/`46×6`) se revela desde el centro con easing y flash, gloss sweep, onda braille
-  animada, tagline/hint con fade y salida suave al menú. Se omite con cualquier tecla,
-  `FLM_NO_INTRO=1` o `FLM_REDUCED_MOTION=1` (frame estático).
+- **Intro animado Blood**: gota braille `⢿` con estela que cae, impacta con anillo radial y
+  chispas, y dispara el reveal radial del lockup braille de alta resolución (gota halftone/dither
+  + `FLM` geométrico, responsive `74×10`/`60×8`/`46×6`) con easing y flash, gloss doble, onda
+  braille animada, fondo de lluvia braille + motas, tagline escalonada `FLM 0.1.0 · Fast · Lean ·
+  Minimal`, hint y salida suave al menú (~3 s). Se omite con cualquier tecla,
+  `FLM_NO_INTRO=1` o `FLM_REDUCED_MOTION=1` (frame estático). Look/theme:
+  `FLM_INTRO_LOOK=braille|blocks|dots|ascii` y `FLM_INTRO_THEME=arterial|mono`.
+- **Panel lateral + aprobación**: al escribir un archivo con `write_file` aparece un modal con el
+  diff y `y` aprobar / `n` rechazar / `a` aprobar siempre en el turno; tras aprobar, el archivo se
+  muestra en un panel lateral 60/40 (cuando `cols >= 108`) con header `✎ ruta +N −M [DIFF]`, diff
+  coloreado o contenido con números de línea, scroll y fallback a tarjeta inline en terminales
+  angostos (`ctrl+b` ocultar/mostrar, `ctrl+t` diff/archivo, `ctrl+u`/`ctrl+d` scroll).
 - **Chat estructurado**: markdown enriquecido (H1 en pill, headings con color, listas,
   negrita/énfasis, code fences en tarjeta `┌─ lang`, diffs y tablas GFM), tool calls como tarjetas
-  con badges de estado, burbuja de prompt, footer de turno, streaming con cursor y `ctrl+o` para
-  expandir outputs.
+  con badges de estado, burbuja de prompt, footer de turno, streaming con cursor, historial de
+  prompts con `↑`/`↓` y `ctrl+o` para expandir outputs.
 - **Cliente OpenAI-compatible**: streaming SSE con reintentos/backoff, catálogo de modelos con
   detección de tools vía `supported_parameters` y headers de trazabilidad `X-Routed-Via` /
   `X-Request-Id`.
 - **Tool policy segura**: `write_file` y `run_command` están **OFF por defecto** (`/write`,
-  `/shell` o `space` en el menú para activar).
-- **Docs y skills oficiales**: guía completa en [`docs/GUIDE.md`](docs/GUIDE.md), propuestas de
-  intro en [`docs/INTRO.md`](docs/INTRO.md), skills en `skills/`.
+  `/shell` o `space` en el menú para activar); con `write` activo, cada escritura pide aprobación
+  con diff antes de tocar el disco.
+- **Docs y skills oficiales**: guía completa en [`docs/GUIDE.md`](docs/GUIDE.md), marca en
+  [`docs/BRAND.md`](docs/BRAND.md), intro en [`docs/INTRO.md`](docs/INTRO.md), skills en `skills/`.
 
 ## Quick start
 
@@ -66,7 +75,7 @@ mkdir -p ~/.local/bin && cp flm ~/.local/bin/flm
 flm
 ```
 
-El binario resultante (~2.9 MB) no tiene dependencias de runtime.
+El binario resultante (~3.0 MB) no tiene dependencias de runtime.
 
 ### Configuración
 
@@ -185,25 +194,26 @@ font-size   = 16
 ```
 main.blood          CLI + wiring de servicios (HTTP Reactor, TLS, terminal, Clock)
 config.blood        carga de config.json y API key
-freellm.blood       cliente HTTP compatible con OpenAI: models, complete, stream_complete (SSE + usage)
+router.blood        cliente HTTP compatible con OpenAI: models, complete, stream_complete (SSE + usage)
 tools.blood         schemas y dispatch de read_file/list_dir/write_file/run_command + ToolPolicy
 agent.blood         loop headless para `flm agent`
-tui_app.blood       TUI: estado, reducer, markdown renderer, draw, worker y ticker
-ascii_logo.blood    lockup braille FLM: geometría, halftone/dither y paleta
-intro.blood         renderer raw del intro (decode, gloss, onda, tagline)
-*_tests.blood       tests de config, freellm, tools, agent, TUI e intro
+tui_app.blood       TUI: estado, reducer, markdown renderer, panel/aprobación, draw, worker y ticker
+ascii_logo.blood    lockup braille FLM: geometría, halftone/dither, look modes y paleta
+intro.blood         renderer raw del intro (ambiente, decode, gloss doble, onda, tagline, look/tema)
+*_tests.blood       tests de config, router, tools, agent, TUI e intro
 ```
 
 El worker de red/tools corre en `scope` + `fork` y streamea `TuiMsg` a la UI por canal +
 `WakeChannel`. Un ticker ligero (`80 ms`) emite `TuiMsg.Tick`; el reducer solo pide `Redraw`
-cuando hay trabajo activo. El intro corre en raw antes de `tui.run` usando `terminal.Host` y
-`terminal.Screen` (diff encoder nativo).
+cuando hay trabajo activo (o ~3 fps en Home para el pulso de la gota). El intro corre en raw antes
+de `tui.run` usando `terminal.Host` y `terminal.Screen` (diff encoder nativo).
 
 ## Documentación
 
 - [`docs/GUIDE.md`](docs/GUIDE.md) — guía profesional: arquitectura, configuración, protocolo del
   router, workflows de desarrollo, extensión y troubleshooting.
-- [`docs/INTRO.md`](docs/INTRO.md) — diseño y detalles del intro y lockup ASCII/animado.
+- [`docs/BRAND.md`](docs/BRAND.md) — marca FLM (*Fast, Lean, Minimal*), lockup, paleta, voz y microcopy.
+- [`docs/INTRO.md`](docs/INTRO.md) — diseño y detalles del intro, lockup, look/tema y timeline.
 - [`CHANGELOG.md`](CHANGELOG.md) — historial de cambios (Keep a Changelog).
 - [`COMMITS.md`](COMMITS.md) — convención de commits con emoji y leyenda completa.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — flujo de contribución y calidad.
@@ -212,8 +222,9 @@ cuando hay trabajo activo. El intro corre en raw antes de `tui.run` usando `term
 
 ## Notas técnicas
 
-- **Routers en IPv6 privado**: `http.Client.Reactor` con `allow_private_ips: true`; el SSE usa
-  `Client.open` + `read_body` + `SseParser` para evitar la limitación de `HttpStream.open`.
+- **Routers locales/IPv6 privado**: `http.Client.Reactor` con `allow_private_ips: true` y
+  `allow_http: true` (soporta routers `http://` locales además de HTTPS); el SSE usa `Client.open`
+  + `read_body` + `SseParser` para evitar la limitación de `HttpStream.open`.
 - **Retries**: `http.Client.Retry` con 4 intentos, backoff 250 ms → 4 s, deadline 120 s y respeto
   de `Retry-After`.
 - **Selección de modelos**: el flag de tools viene en `supported_parameters`, no en
