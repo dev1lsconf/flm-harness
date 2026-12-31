@@ -2,6 +2,8 @@ namespace flm_harness
 
 pub const LOGO_W: u64 = 60
 pub const LOGO_H: u64 = 8
+pub const LARGE_W: u64 = 74
+pub const LARGE_H: u64 = 10
 pub const COMPACT_W: u64 = 46
 pub const COMPACT_H: u64 = 6
 
@@ -165,20 +167,32 @@ priv fn drop_field(x: f64, y: f64) -> Option<f64> {
     .Some(std.f64.clamp(shade, 0.08, 1.0))
 }
 
-priv fn reveal_rank(col: u64, row: u64, w: u64) -> u64 {
-    let span: f64 = if w > 1u64 { (w - 1u64).to_f64() } else { 1.0 }
-    let r: f64 = 0.58 * (col.to_f64() / span) + 0.42 * hash01(col + 11u64, row + 7u64)
+priv fn reveal_rank(col: u64, row: u64, w: u64, h: u64) -> u64 {
+    let cx: f64 = col.to_f64() + 0.5 - w.to_f64() / 2.0
+    let cy: f64 = (row.to_f64() + 0.5 - h.to_f64() / 2.0) * 2.0
+    let maxr: f64 = std.f64.sqrt((w.to_f64() / 2.0) * (w.to_f64() / 2.0) + h.to_f64() * h.to_f64())
+    let dist: f64 = if maxr > 0.0 { std.f64.sqrt(cx * cx + cy * cy) / maxr } else { 1.0 }
+    let r: f64 = 0.62 * std.f64.clamp(dist, 0.0, 1.0) + 0.38 * hash01(col + 11u64, row + 7u64)
     (std.f64.clamp(r, 0.0, 1.0) * 1000.0 + 0.5).to_u64()
 }
 
 priv fn blank_cell(col: u64, row: u64) -> LogoCell {
-    LogoCell { cp: 0u32, fg: BASE_RGB, kind: 0u8, col, row, rank: reveal_rank(col, row, 1u64), lum: 0u64 }
+    LogoCell { cp: 0u32, fg: BASE_RGB, kind: 0u8, col, row, rank: 0u64, lum: 0u64 }
 }
 
 pub fn build_logo(compact: bool) -> LogoArt {
-    let word_cols: u64 = if compact { 36u64 } else { 48u64 }
-    let word_rows: u64 = if compact { 6u64 } else { 8u64 }
-    let drop_cols: u64 = if compact { 8u64 } else { 10u64 }
+    if compact {
+        build_logo_sized(36u64, 6u64, 8u64)
+    } else {
+        build_logo_sized(48u64, 8u64, 10u64)
+    }
+}
+
+pub fn build_logo_large() -> LogoArt {
+    build_logo_sized(60u64, 10u64, 12u64)
+}
+
+priv fn build_logo_sized(word_cols: u64, word_rows: u64, drop_cols: u64) -> LogoArt {
     let gap: u64 = 2u64
     let w: u64 = drop_cols + gap + word_cols
     let h: u64 = word_rows
@@ -221,7 +235,7 @@ pub fn build_logo(compact: bool) -> LogoArt {
                         kind: 1u8
                         col
                         row
-                        rank: reveal_rank(col, row, w)
+                        rank: reveal_rank(col, row, w, h)
                         lum: (std.f64.clamp(lum, 0.0, 1.0) * 1000.0 + 0.5).to_u64()
                     })
                 } else {
@@ -250,7 +264,7 @@ pub fn build_logo(compact: bool) -> LogoArt {
                         kind: 2u8
                         col
                         row
-                        rank: reveal_rank(col, row, w)
+                        rank: reveal_rank(col, row, w, h)
                         lum: ((1.0 - t) * 1000.0 + 0.5).to_u64()
                     })
                 } else {

@@ -8,10 +8,18 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
-- **Intro ASCII renovado** (`ascii_logo.blood`, `intro.blood`): lockup braille de alta resolución
-  (gota en halftone con dither ordenado Bayer + wordmark `FLM` geométrico) que se revela con decode
-  de ruido braille, flash, gloss sweep, onda braille animada y fade de tagline/hint; 90 frames
-  (~3 s).
+- **Intro ASCII renovado** (`ascii_logo.blood`, `intro.blood`): preludio de gota braille `⢿` con
+  estela e impacto/onda radial; reveal radial con easing y flash; lockup braille responsive
+  (`74×10`/`60×8`/`46×6`); gloss sweep con `smoothstep`, onda braille animada, pulso de la gota,
+  fade de tagline/hint, outro fade al menú y `FLM_REDUCED_MOTION=1` (frame estático ~1.2 s);
+  78 frames (~2.6 s).
+- **Menú principal renovado** (`tui_app.blood`): lockup braille grande responsive (`74×10` en
+  terminales amplios), filas con descripción alineada (`abrir chat`, `catálogo de modelos`,
+  `permitir escritura`, …), selección con banda `select_bg`, checkboxes `[x]`/`[ ]` y pie con
+  keycaps (`key_hints_line`).
+- **Historial de prompts en chat** (`TuiState`): `prompt_history`, `history_pos` y
+  `history_draft`; con input vacío `↑` recuerda el último prompt y navega hacia atrás, `↓` avanza
+  y restaura el borrador al final; `PgUp/PgDn` mantienen el scroll del transcript.
 - **Chat estructurado** (`tui_app.blood`):
   - tipografía bold en prosa, listas, celdas y encabezados; H1 como pill `▌ Título` sobre
     `accent_dim` + regla `━`, H2 `▌` ámbar, H3+ `▸` / `·`;
@@ -54,8 +62,8 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
   externas; créditos con **Blood** (web y GitHub) y BloodUI; configuración de ejemplo neutra y
   profesional.
 - **Lockup ASCII compartido**: `ascii_logo.blood` (braille 2×4, wordmark geométrico normalizado y
-  gota halftone) alimenta el intro y el menú (60×8 / compacto 46×6); se retiraron el logo de
-  bloques anterior y `blood_pool.blood`; Home grande requiere `cols >= 70`.
+  gota halftone) alimenta el intro y el menú (`74×10` / `60×8` / compacto `46×6`, rank radial de
+  reveal); se retiraron el logo de bloques anterior y `blood_pool.blood`.
 - **Render del chat**: `build_display` calcula `line_w = cols - 8`, tarjetas/edges a `line_w`,
   contenido de tool card a `body_cols - 2`, burbuja a `body_cols + 2`; spacer entre todos los
   bloques y `TranscriptEntry.meta` opcional para el footer del turno (`TurnDone` guarda duración,

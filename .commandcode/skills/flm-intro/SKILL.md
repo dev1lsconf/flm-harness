@@ -10,11 +10,12 @@ description: Tune or extend the Blood onboarding intro and ASCII lockup — brai
 - `ascii_logo.blood` — shared lockup generator: `build_logo(compact) -> LogoArt` with cells
   `{cp, fg, kind, col, row, rank, lum}`. Wordmark geometry in normalized `96×32` units
   (`word_shape`), blood drop implicit field + lighting (`drop_field`), ordered Bayer 4×4
-  dithering, deterministic `hash01`, `mix_rgb`, `wave_glyph`, `noise_pattern`.
-  Big `60×8` (`LOGO_W`/`LOGO_H`), compact `46×6` (`COMPACT_W`/`COMPACT_H`).
+  dithering, deterministic `hash01`, `mix_rgb`, `wave_glyph`, `noise_pattern`, radial
+  `reveal_rank`. Sizes: large `74×10` (`build_logo_large`), standard `60×8`, compact `46×6`.
 - `intro.blood` — raw alt-screen intro via `terminal.Host.open_options` + `terminal.Screen`
-  (diff encoder; 30 fps `FRAME_NS = 33_000_000`, `TOTAL_FRAMES = 90`). Paints base screen, cells via
-  `paint_logo_cell`, wave rule, tagline/hint.
+  (diff encoder; 30 fps `FRAME_NS = 33_000_000`, `TOTAL_FRAMES = 78`). Paints base screen, falling
+  drop prelude + radial ring (`paint_prelude`), cells via `paint_logo_cell`, wave rule,
+  tagline/hint, outro fade (`outro_mix`), reduced motion hold.
 - `docs/INTRO.md` — design, timeline and proposals table.
 - `intro_tests.blood` — lockup dimensions/cells, mixing/hash, timeline bounds.
 
@@ -22,14 +23,14 @@ description: Tune or extend the Blood onboarding intro and ASCII lockup — brai
 
 | Frame | Event |
 | --- | --- |
-| 0–4 | base screen `#09090B` |
-| 2–52 | decode: noise braille on unfixed cells, density grows; cell locks at `REVEAL_START + rank·(REVEAL_END-REVEAL_START)` |
-| 4–52 | reveal; each locked cell flashes `FLASH_RGB` decaying 8 frames |
-| 36–62 | diagonal gloss sweep `exp(-d²/5)·0.72` blending toward white |
-| 22+ | braille wave rule fades in over 18 frames under the lockup |
-| 54+ | tagline fade (8 frames) |
-| 58+ | drop highlight pulse |
-| 62+ | hint `any key to skip` fade (8 frames) |
+| 0–10 | falling drop `⢿` from top to lockup center with `⠄` trail (ease `t²`) |
+| 10 | impact: expanding dotted ring (14 frames) + radial reveal starts |
+| 10–44 | radial reveal (`ease_out_cubic` of `LogoCell.rank`); noise on pending cells; 8-frame flash |
+| 22+ | braille wave rule fades in over 14 frames under the lockup |
+| 32–50 | diagonal gloss sweep with `smoothstep`, `exp(-d²/5)·0.72` toward white |
+| 46+ | drop highlight pulse + tagline fade (8 frames) |
+| 52+ | hint `any key to skip` fade (8 frames) |
+| 68–77 | outro fade all colors toward `#09090B` before the menu |
 
 ## Invariants
 
@@ -39,9 +40,13 @@ description: Tune or extend the Blood onboarding intro and ASCII lockup — brai
 - Drop uses Bayer ordered dithering (`level > bayer_threshold`) and color follows luminance via
   `DROP_RAMP` (deep maroon → arterial → bone highlight); word gradient via `WORD_RAMP`.
 - Timeline constants must stay ordered and `< TOTAL_FRAMES`; guard all `u64` subtractions
-  (e.g. wave fade before frame 22) — Blood traps integer overflow.
-- Any key skips; `FLM_NO_INTRO=1` omits; non-TTY or too-small terminals return early. Big intro
-  needs `cols >= LOGO_W+4 && rows >= LOGO_H+7`, compact `cols >= COMPACT_W+2 && rows >= COMPACT_H+6`.
+  (e.g. wave fade before `WAVE_START`, outro span) — Blood traps integer overflow.
+- Any key skips; `FLM_NO_INTRO=1` omits; `FLM_REDUCED_MOTION=1` shows the steady final frame for
+  ~1.2 s and exits on timeout or key; non-TTY or too-small terminals return early. Intro sizes:
+  large `cols >= LARGE_W+6 && rows >= LARGE_H+7`, standard `cols >= LOGO_W+4 && rows >= LOGO_H+7`,
+  compact `cols >= COMPACT_W+2 && rows >= COMPACT_H+6`.
+- Home menu picks large lockup at `rows >= 40 && cols >= 86`, standard at `rows >= 36 && cols >= 70`,
+  else compact; keep `cols >= 86` aligned with the `74`-col card width.
 - Keep `terminal.Screen.present`/`Host.show` diff loop; do not embed binary frame blobs.
 
 ## Proposals

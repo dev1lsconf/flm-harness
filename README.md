@@ -26,9 +26,11 @@ Interfaz minimalista y oscura con identidad **Blood** (acento arterial `#DC1F3A`
 
 - **Un comando, un binario**: `flm` abre la TUI; `flm models`, `flm chat`, `flm agent` y `flm help`
   siguen disponibles para scripting.
-- **Intro ASCII Blood**: lockup braille de alta resolución (gota en halftone/dither y wordmark
-  `FLM` geométrico) que se revela con decode de ruido braille, flash, gloss sweep y una onda
-  braille animada; tagline/hint con fade. Se omite con cualquier tecla o `FLM_NO_INTRO=1`.
+- **Intro ASCII Blood**: gota braille con estela que cae, impacta y dispara una onda radial; el
+  lockup braille de alta resolución (gota halftone/dither + `FLM` geométrico, responsive
+  `74×10`/`60×8`/`46×6`) se revela desde el centro con easing y flash, gloss sweep, onda braille
+  animada, tagline/hint con fade y salida suave al menú. Se omite con cualquier tecla,
+  `FLM_NO_INTRO=1` o `FLM_REDUCED_MOTION=1` (frame estático).
 - **Chat estructurado**: markdown enriquecido (H1 en pill, headings con color, listas,
   negrita/énfasis, code fences en tarjeta `┌─ lang`, diffs y tablas GFM), tool calls como tarjetas
   con badges de estado, burbuja de prompt, footer de turno, streaming con cursor y `ctrl+o` para
@@ -106,11 +108,16 @@ Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
 
 ![Menú principal de flm-harness con lockup braille FLM y card de opciones](docs/assets/home.png)
 
-- **Intro** (`~3 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva): decode de ruido
-  braille → reveal del lockup `FLM` con flash → gloss sweep → onda braille → tagline y hint.
+- **Intro** (`~2.6 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva,
+  `FLM_REDUCED_MOTION=1` muestra el frame final estático): gota braille cayendo con estela →
+  impacto y onda radial → reveal radial con easing y flash → gloss sweep → onda braille →
+  tagline/hint → fade al menú.
 - **Menu**: `j/k` o `↑/↓` navega, `enter` entra, `space` activa/desactiva `write_file` /
-  `run_command`, `q` sale. Opciones: Chat, Models, write_file, run_command, Clear transcript, Quit.
-- **Chat**: `enter` envía, `↑/↓` scroll, `PgUp/PgDn` ±10 líneas, `Home`/`End` van al tope/final,
+  `run_command`, `q` sale. Card con lockup braille grande responsive, filas con descripción
+  (`abrir chat`, `permitir escritura`, …), banda `select_bg` en la selección y keycaps de ayuda.
+  Opciones: Chat, Models, write_file, run_command, Clear transcript, Quit.
+- **Chat**: `enter` envía, `↑/↓` recorre el historial de prompts enviados (input vacío: último
+  prompt; `↓` vuelve al borrador), `PgUp/PgDn` ±10 líneas, `Home`/`End` van al tope/final,
   `esc` vuelve al menú (o limpia el input), `ctrl+o` expande/colapsa outputs de tools, `Ctrl-C`
   sale.
 - **Models**: catálogo real con contexto (`128k`), tools y estado ready; fila seleccionada con

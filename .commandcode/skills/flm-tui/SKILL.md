@@ -21,8 +21,13 @@ and structured markdown responses.
 - `draw(mut s, mut View<TuiMsg>)` declares the layout; `span_style`, `prefix_style`, `body_style`,
   `line_bg` map semantic kinds to `tui.Style` / row background. Header/statusline use padded spans
   (`v.badge` cannot be used inside `v.rich`). The Home lockup is rendered by `draw_logo()` from
-  `ascii_logo.blood` (`build_logo(false|true)`, big requires `cols >= 70 && rows >= 36`).
+  `ascii_logo.blood` (`build_logo(false|true)` / `build_logo_large()`; large needs
+  `rows >= 40 && cols >= 86`, standard `rows >= 36 && cols >= 70`, else compact). Menu rows use
+  `menu_entry()` (fixed lockup width, description column) and `key_hints_line()` keycaps.
 - `handle_event` routes keys per screen; worker + ticker emit `TuiMsg` via `emit(sink, waker, ...)`.
+  Chat input keeps `prompt_history` / `history_pos` / `history_draft`: with empty input `↑` recalls
+  the last prompt and walks back, `↓` moves forward and restores the draft past the end; submit,
+  `esc` and `/clear` reset history; `PgUp/PgDn` keep transcript scroll.
 - `ticker_loop` sends `TuiMsg.Tick` every 80 ms; `update(.Tick)` must return `Redraw` **only** when
   busy or loading models.
 

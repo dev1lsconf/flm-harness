@@ -79,6 +79,9 @@ pub struct TuiState {
     pub models_loaded: bool
     pub models_error: str
     pub expand_tools: bool
+    pub prompt_history: Vec<str>
+    pub history_pos: Option<u64>
+    pub history_draft: str
 }
 
 pub fn initial_state(move model: str, cwd: str = "") -> TuiState {
@@ -104,6 +107,9 @@ pub fn initial_state(move model: str, cwd: str = "") -> TuiState {
         models_loaded: false
         models_error: ""
         expand_tools: false
+        prompt_history: []
+        history_pos: .None
+        history_draft: ""
     }
 }
 
@@ -199,7 +205,7 @@ pub fn submit_text(mut s: TuiState, job_sink: std.sync.Sink<Job>, text: str) -> 
     if trimmed.len() == 0 { return tui.Action.Redraw }
     if trimmed == "/quit" { return tui.Action.Quit }
     if trimmed == "/help" {
-        let note = "comandos\n/help  ver esta ayuda\n/model [id]  fijar modelo o abrir picker\n/clear  limpiar conversación\n/write  alternar write_file\n/shell  alternar run_command\n/quit  salir\n↑/↓ · PgUp/PgDn  scroll   ctrl+o  expandir tools   esc  menú"
+        let note = "comandos\n/help  ver esta ayuda\n/model [id]  fijar modelo o abrir picker\n/clear  limpiar conversación\n/write  alternar write_file\n/shell  alternar run_command\n/quit  salir\n↑/↓  historial   PgUp/PgDn  scroll   ctrl+o  expandir tools   esc  menú"
         s.transcript.push(TranscriptEntry { role: "system", text: note })
         s.scroll = 0u64
         return tui.Action.Redraw
@@ -208,6 +214,8 @@ pub fn submit_text(mut s: TuiState, job_sink: std.sync.Sink<Job>, text: str) -> 
         s.transcript.clear()
         s.pending = ""
         s.status = "ready"
+        s.history_pos = .None
+        s.history_draft = ""
         return tui.Action.Redraw
     }
     if trimmed == "/write" {
@@ -245,7 +253,13 @@ pub fn submit_text(mut s: TuiState, job_sink: std.sync.Sink<Job>, text: str) -> 
     let job = Job { kind: JobKind.Chat, model: s.model.clone(), prompt: prompt.clone(), policy: s.policy }
     match job_sink.send(move job) {
         .Ok(()) => {
+            let hn = s.prompt_history.len()
+            if hn == 0u64 || s.prompt_history[hn - 1u64] != prompt {
+                s.prompt_history.push(prompt.clone())
+            }
             s.transcript.push(TranscriptEntry { role: "you", text: prompt })
+            s.history_pos = .None
+            s.history_draft = ""
             s.pending = ""
             s.busy = true
             s.turn_spin = s.spin
@@ -382,6 +396,49 @@ priv fn handle_models_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sy
     tui.Action.None
 }
 
+priv fn recall_history(mut s: TuiState, older: bool) -> bool {
+    let n = s.prompt_history.len()
+    if n == 0u64 {
+        return false
+    }
+    if older {
+        match s.history_pos {
+            .Some(pos) => {
+                let next: u64 = if pos > 0u64 { pos - 1u64 } else { 0u64 }
+                s.history_pos = .Some(next)
+                s.input.set_text(s.prompt_history[next].clone())
+                true
+            }
+            .None => {
+                if !s.input.is_empty() {
+                    return false
+                }
+                s.history_draft = s.input.text().clone()
+                let idx: u64 = n - 1u64
+                s.history_pos = .Some(idx)
+                s.input.set_text(s.prompt_history[idx].clone())
+                true
+            }
+        }
+    } else {
+        match s.history_pos {
+            .Some(pos) => {
+                if pos + 1u64 < n {
+                    let next: u64 = pos + 1u64
+                    s.history_pos = .Some(next)
+                    s.input.set_text(s.prompt_history[next].clone())
+                } else {
+                    s.history_pos = .None
+                    s.input.set_text(s.history_draft.clone())
+                    s.history_draft = ""
+                }
+                true
+            }
+            .None => false,
+        }
+    }
+}
+
 priv fn handle_chat_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink<Job>) -> tui.Action {
     match ev {
         terminal.Event.Key { code, mods, kind, .. } => {
@@ -391,9 +448,13 @@ priv fn handle_chat_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync
                 .Submit => {
                     let text = s.input.text().clone()
                     s.input.clear()
+                    s.history_pos = .None
+                    s.history_draft = ""
                     submit_text(mut s, job_sink, text)
                 }
                 .Cancel => {
+                    s.history_pos = .None
+                    s.history_draft = ""
                     if s.input.is_empty() {
                         s.screen = Screen.Home
                     } else {
@@ -402,7 +463,11 @@ priv fn handle_chat_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync
                     tui.Action.Redraw
                 }
                 .None => {
-                    if code == terminal.KEY_UP && mods == 0 {
+                    if code == terminal.KEY_UP && mods == 0 && recall_history(mut s, true) {
+                        tui.Action.Redraw
+                    } else if code == terminal.KEY_DOWN && mods == 0 && recall_history(mut s, false) {
+                        tui.Action.Redraw
+                    } else if code == terminal.KEY_UP && mods == 0 {
                         s.scroll += 1u64
                         tui.Action.Redraw
                     } else if code == terminal.KEY_DOWN && mods == 0 {
@@ -1762,43 +1827,72 @@ priv fn turn_meta(routed: str, elapsed_ms: u64, tokens: Option<u64>) -> str {
     meta
 }
 
-priv fn menu_plain(mut v: tui.View<TuiMsg>, selected: bool, label: str, c: Rose) {
-    if selected {
-        v.rich { v =>
+priv fn menu_entry(mut v: tui.View<TuiMsg>, width: u64, selected: bool, check: bool, on: bool, label: str, desc: str, c: Rose) {
+    let row_bg = if selected { c.select_bg } else { c.surface }
+    v.rich(tui.TextOptions { width: .fixed(width.to_u16()), background: row_bg }) { v =>
+        if selected {
             v.span("▌ ", tui.Style { foreground: c.lavender, bold: true })
-            v.span(label, tui.Style { foreground: c.text, bold: true })
-        }
-    } else {
-        v.rich { v =>
+        } else {
             v.span("  ", tui.Style { foreground: c.overlay })
-            v.span(label, tui.Style { foreground: c.subtext })
         }
+        let used: u64 = 0u64
+        if check {
+            let marker = if on { "[x]" } else { "[ ]" }
+            let mst: tui.Style = if on {
+                tui.Style { foreground: c.teal, bold: true }
+            } else if selected {
+                tui.Style { foreground: c.subtext }
+            } else {
+                tui.Style { foreground: c.overlay }
+            }
+            v.span(marker, mst)
+            v.span(" ", tui.Style { foreground: c.overlay })
+            used = 4u64 + sw(label)
+        } else {
+            used = sw(label)
+        }
+        let lst: tui.Style = if selected {
+            tui.Style { foreground: c.text, bold: true }
+        } else {
+            tui.Style { foreground: c.subtext }
+        }
+        v.span(label, lst)
+        let colw: u64 = 18u64
+        let pad: u64 = if colw > used { colw - used } else { 0u64 }
+        v.span(spaces(pad + 2u64), tui.Style { foreground: c.overlay })
+        let dst: tui.Style = if selected {
+            tui.Style { foreground: c.subtext }
+        } else {
+            tui.Style { foreground: c.overlay }
+        }
+        v.span(desc, dst)
     }
 }
 
-priv fn menu_check(mut v: tui.View<TuiMsg>, selected: bool, on: bool, label: str, c: Rose) {
-    let marker = if on { "[x]" } else { "[ ]" }
-    if selected {
+priv fn key_hints_line(mut v: tui.View<TuiMsg>, compact: bool, c: Rose) {
+    let k = tui.Style { foreground: c.text, background: c.select_bg, bold: true }
+    let l = tui.Style { foreground: c.overlay }
+    if compact {
         v.rich { v =>
-            v.span("▌ ", tui.Style { foreground: c.lavender, bold: true })
-            if on {
-                v.span(marker, tui.Style { foreground: c.teal, bold: true })
-            } else {
-                v.span(marker, tui.Style { foreground: c.overlay })
-            }
-            v.span(" ", tui.Style { foreground: c.text })
-            v.span(label, tui.Style { foreground: c.text, bold: true })
+            v.span(" j/k ", k)
+            v.span(" ", l)
+            v.span(" enter ", k)
+            v.span(" ", l)
+            v.span(" space ", k)
+            v.span(" ", l)
+            v.span(" q ", k)
+            v.span(" salir", l)
         }
     } else {
         v.rich { v =>
-            v.span("  ", tui.Style { foreground: c.overlay })
-            if on {
-                v.span(marker, tui.Style { foreground: c.teal })
-            } else {
-                v.span(marker, tui.Style { foreground: c.overlay })
-            }
-            v.span(" ", tui.Style { foreground: c.subtext })
-            v.span(label, tui.Style { foreground: c.subtext })
+            v.span(" j/k ", k)
+            v.span(" mover   ", l)
+            v.span(" enter ", k)
+            v.span(" abrir   ", l)
+            v.span(" space ", k)
+            v.span(" toggle   ", l)
+            v.span(" q ", k)
+            v.span(" salir", l)
         }
     }
 }
@@ -1827,10 +1921,18 @@ priv fn draw_logo(mut v: tui.View<TuiMsg>, art: LogoArt) {
 
 priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c: Rose) {
     let big = rows >= 36u64 && cols >= 70u64
+    let art: LogoArt = if rows >= 40u64 && cols >= 86u64 {
+        build_logo_large()
+    } else if big {
+        build_logo(false)
+    } else {
+        build_logo(true)
+    }
+    let menu_w = art.w
     v.col(tui.Box { width: .Fill, height: .Fill, align: .Center, justify: .Center }) { mut v =>
         if big {
             v.col(tui.Box { width: .Hug, height: .Hug, background: c.surface, border: .Rounded, border_color: c.border_focus, padding: .xy(2, 2), align: .Start }) { mut v =>
-                draw_logo(mut v, build_logo(false))
+                draw_logo(mut v, art)
                 v.spacer(.fixed(1), .fixed(1))
                 v.rich { v =>
                     v.span("flm-harness 0.1.0", tui.Style { foreground: c.text, bold: true })
@@ -1841,32 +1943,32 @@ priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c:
                 v.spacer(.fixed(1), .fixed(1))
                 v.text("MENU", foreground: c.overlay, bold: true)
                 v.spacer(.fixed(1), .fixed(1))
-                menu_plain(mut v, s.menu_cursor == 0u64, "Chat", c)
-                menu_plain(mut v, s.menu_cursor == 1u64, "Models", c)
-                menu_check(mut v, s.menu_cursor == 2u64, s.policy.write, "write_file", c)
-                menu_check(mut v, s.menu_cursor == 3u64, s.policy.shell, "run_command", c)
-                menu_plain(mut v, s.menu_cursor == 4u64, "Clear transcript", c)
-                menu_plain(mut v, s.menu_cursor == 5u64, "Quit", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 0u64, false, false, "Chat", "abrir chat", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 1u64, false, false, "Models", "catálogo de modelos", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 2u64, true, s.policy.write, "write_file", "permitir escritura", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 3u64, true, s.policy.shell, "run_command", "permitir shell", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 4u64, false, false, "Clear transcript", "borrar conversación", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 5u64, false, false, "Quit", "salir de flm", c)
                 v.spacer(.fixed(1), .fixed(1))
                 v.divider(foreground: c.border, border: .Single)
                 v.spacer(.fixed(1), .fixed(1))
-                v.text("j/k move  ·  enter select  ·  space toggle  ·  q quit", foreground: c.overlay)
+                key_hints_line(mut v, false, c)
             }
         } else {
             v.col(tui.Box { width: .Hug, height: .Hug, background: c.surface, border: .Rounded, border_color: c.border_focus, padding: .xy(2, 1), align: .Start }) { mut v =>
-                draw_logo(mut v, build_logo(true))
+                draw_logo(mut v, art)
                 v.rich { v =>
                     v.span("flm-harness 0.1.0", tui.Style { foreground: c.text, bold: true })
                     v.span("  ·  Agents · Blood", tui.Style { foreground: c.overlay })
                 }
                 v.text("MENU", foreground: c.overlay, bold: true)
-                menu_plain(mut v, s.menu_cursor == 0u64, "Chat", c)
-                menu_plain(mut v, s.menu_cursor == 1u64, "Models", c)
-                menu_check(mut v, s.menu_cursor == 2u64, s.policy.write, "write_file", c)
-                menu_check(mut v, s.menu_cursor == 3u64, s.policy.shell, "run_command", c)
-                menu_plain(mut v, s.menu_cursor == 4u64, "Clear transcript", c)
-                menu_plain(mut v, s.menu_cursor == 5u64, "Quit", c)
-                v.text("j/k  ·  enter  ·  space  ·  q", foreground: c.overlay)
+                menu_entry(mut v, menu_w, s.menu_cursor == 0u64, false, false, "Chat", "abrir chat", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 1u64, false, false, "Models", "catálogo de modelos", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 2u64, true, s.policy.write, "write_file", "permitir escritura", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 3u64, true, s.policy.shell, "run_command", "permitir shell", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 4u64, false, false, "Clear transcript", "borrar conversación", c)
+                menu_entry(mut v, menu_w, s.menu_cursor == 5u64, false, false, "Quit", "salir de flm", c)
+                key_hints_line(mut v, true, c)
             }
         }
     }

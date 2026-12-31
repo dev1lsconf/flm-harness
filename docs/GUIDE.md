@@ -10,7 +10,8 @@ desarrollo, testing, extensión y operación. Para inicio rápido ver [`README.m
 - un **router HTTP** compatible con OpenAI sobre IPv6 privado/TLS,
 - un **loop de tools** (`read_file`, `list_dir`, `write_file`, `run_command`),
 - una **TUI full-screen** minimalista con identidad Blood,
-- un **intro animado** con lockup braille, halftone/dither y gloss sweep.
+- un **intro animado** con gota braille, impacto radial, lockup braille halftone/dither,
+  gloss sweep y fade de salida.
 
 Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
 
@@ -163,7 +164,11 @@ statusline`.
 
 - `TuiState`: `model`, `cwd`, `transcript`, `input`, `pending`, `busy`, `status`, `policy`,
   `scroll`, `spin`, `turn_spin`, `tool_running`, `last_tokens`, `last_ms`, pantalla, cursor de
-  menú/models, `expand_tools`.
+  menú/models, `expand_tools`, `prompt_history`, `history_pos`, `history_draft`.
+- Historial de prompts: `prompt_history` guarda cada prompt enviado (sin duplicar consecutivos);
+  con el input vacío `↑` recuerda el último y navega hacia atrás, `↓` avanza y al pasar el final
+  restaura `history_draft`; enviar, `esc` o `/clear` resetean `history_pos`. `PgUp/PgDn` conserva
+  el scroll del transcript.
 - `TuiMsg`: `Redraw`, `Tick`, `Delta`, `TurnDone`, `TurnError`, `ToolStarted`, `ToolFinished`,
   `ModelsLoaded`, `ModelsError`.
 - El reducer `update()` es puro/simple y devuelve `tui.Action`; los tests lo ejercitan directo.
@@ -233,8 +238,10 @@ Streaming:
   bloques del transcript.
 - Alturas: `view_h = rows - 10` en Chat (header 1 + divider 1 + composer 5 + status 1 + padding
   vertical 2); `draw_models` usa `rows - 5` y descuenta header/hint.
-- Modal Home: card `#111113` con borde `#52525B`, padding 2×2, logo gota + `FLM` 8 filas;
-  variante compacta si `rows < 36 || cols < 60`.
+- Modal Home: card `#111113` con borde `#52525B`; lockup braille responsive (`74×10` si
+  `rows >= 40 && cols >= 86`, estándar `60×8` si `rows >= 36 && cols >= 70`, compacto `46×6` si no).
+  Filas con descripción alineada (`menu_entry`), selección con banda `select_bg` + barra `▌`,
+  checkboxes `[x]`/`[ ]` y pie con keycaps (`key_hints_line`).
 - Tokens: base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`, overlay
   `#71717A`, text `#FAFAFA`, subtext `#A1A1AA`, acento Blood `#DC1F3A`, accent_dim `#5A1520`,
   error `#FF4057`, success `#4ADE80`, warning `#FBBF24`, link `#7DD3FC`, bordes `#27272A` /
@@ -294,9 +301,11 @@ Streaming:
 
 ### Añadir animación al intro
 
-Ver [`docs/INTRO.md`](INTRO.md). Puntos clave: `REVEAL_START`/`REVEAL_END`, `GLOSS_START`/
-`GLOSS_END`, `TAGLINE_FRAME`, `HINT_FRAME`, `TOTAL_FRAMES`; geometría y colores en
-`ascii_logo.blood` (`build_logo`, `LogoCell.rank`, `wave_glyph`, `mix_rgb`).
+Ver [`docs/INTRO.md`](INTRO.md). Puntos clave: `DROP_FRAMES`/`IMPACT_FRAME`, `REVEAL_START`/
+`REVEAL_END`, `WAVE_START`, `GLOSS_START`/`GLOSS_END`, `PULSE_FRAME`, `TAGLINE_FRAME`,
+`HINT_FRAME`, `OUTRO_START`, `TOTAL_FRAMES`; geometría y colores en `ascii_logo.blood`
+(`build_logo`, `build_logo_large`, `LogoCell.rank` radial, `wave_glyph`, `mix_rgb`).
+`FLM_REDUCED_MOTION=1` muestra el frame final estático ~1.2 s.
 
 ## 9. Calidad y checklist de PR/commit
 
@@ -323,6 +332,7 @@ blood build -o flm
 | HTTP error sin detalle | Revisar `FlmError.Http`/headers `X-Routed-Via`; suele ser failover transitorio del router; hay retries. |
 | `Text file busy` al instalar `flm` | Un proceso `flm` viejo retiene el binario: `pkill -x flm` y reinstalar. |
 | Intro demasiado largo / CI | `FLM_NO_INTRO=1` o enviar cualquier tecla. |
+| Reduced motion / accesibilidad | `FLM_REDUCED_MOTION=1` muestra el frame final estático ~1.2 s. |
 | No aparecen tools en modelos | El router expone `supported_parameters: ["tools"]`; `model_has_tools` también acepta `supports_tools`. |
 | Worker no compila por servicio | Un `fork` no puede usar servicios no-shareable (p. ej. `std.sys.Env`); usar `std.sys.command("sh")` u otro patrón. |
 | TLS con CA interna falla | Verificar trust bundle (CA del router presente) y que `tls.Unaudited` esté en `provide`. |

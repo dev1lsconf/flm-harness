@@ -70,6 +70,32 @@ test "tui submit_text queues jobs and handles slash commands" {
     std.sync.Channel.release(move jobs)
 }
 
+test "tui chat input recalls prompt history with up and down" {
+    let state = initial_state("auto")
+    state.screen = Screen.Chat
+    let jobs = std.sync.Channel.new<Job>(8u64)
+    let sink = jobs.sink()
+    submit_text(mut state, sink, "primero")
+    update(mut state, TuiMsg.TurnDone { routed_via: "", served_model: "", elapsed_ms: 0u64, tokens: .None })
+    submit_text(mut state, sink, "segundo")
+    update(mut state, TuiMsg.TurnDone { routed_via: "", served_model: "", elapsed_ms: 0u64, tokens: .None })
+    let ev_up = terminal.Event.Key { code: terminal.KEY_UP, mods: 0u8, kind: terminal.KEY_PRESS }
+    let ev_down = terminal.Event.Key { code: terminal.KEY_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_up, sink)
+    assert state.input.text() == "segundo"
+    handle_event(mut state, ev_up, sink)
+    assert state.input.text() == "primero"
+    handle_event(mut state, ev_up, sink)
+    assert state.input.text() == "primero"
+    handle_event(mut state, ev_down, sink)
+    assert state.input.text() == "segundo"
+    handle_event(mut state, ev_down, sink)
+    assert state.input.text() == ""
+    assert state.history_pos.is_none()
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
 test "tui build_display wraps and prefixes" {
     let state = initial_state("auto")
     state.transcript.push(TranscriptEntry { role: "you", text: "abcdefghijklmnopqrstuvwxyz" })
@@ -150,10 +176,13 @@ test "tui home renders braille lockup in big and compact layouts" {
     big.draw { mut v => draw(mut state, mut v) }
     assert big.contains("flm-harness")
     assert big.contains("⣿")
+    assert big.contains("abrir chat")
+    assert big.contains("permitir shell")
     let small = tui.TestApp.new<TuiMsg>(80u16, 24u16)
     small.draw { mut v => draw(mut state, mut v) }
     assert small.contains("flm-harness")
     assert small.contains("MENU")
+    assert small.contains("catálogo de modelos")
 }
 
 test "tui home menu uses j/k, space, enter and esc like gentle-ai" {

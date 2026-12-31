@@ -28,6 +28,18 @@ test "ascii logo builds braille lockup with drop and wordmark" {
     assert compact.w == COMPACT_W
     assert compact.h == COMPACT_H
     assert compact.cells.len() == COMPACT_W * COMPACT_H
+    let large = build_logo_large()
+    assert large.w == LARGE_W
+    assert large.h == LARGE_H
+    assert large.cells.len() == LARGE_W * LARGE_H
+    let visible_large: u64 = 0u64
+    for i in 0..large.cells.len() {
+        let c = large.cells[i]
+        if c.cp >= 0x2800u32 && c.cp <= 0x28FFu32 {
+            visible_large += 1u64
+        }
+    }
+    assert visible_large > visible
 }
 
 test "ascii logo color mixing and hashing" {
@@ -43,12 +55,16 @@ test "ascii logo color mixing and hashing" {
 }
 
 test "intro timeline stays within bounds" {
+    assert DROP_FRAMES <= IMPACT_FRAME
+    assert IMPACT_FRAME <= REVEAL_START
     assert REVEAL_START < REVEAL_END
     assert REVEAL_END <= TOTAL_FRAMES
+    assert WAVE_START < TAGLINE_FRAME
     assert GLOSS_START < GLOSS_END && GLOSS_END <= TOTAL_FRAMES
-    assert TAGLINE_FRAME > REVEAL_START
-    assert HINT_FRAME > TAGLINE_FRAME
-    assert HINT_FRAME < TOTAL_FRAMES
-    assert LOGO_W == 60u64 && LOGO_H == 8u64
+    assert PULSE_FRAME < HINT_FRAME
+    assert TAGLINE_FRAME < HINT_FRAME
+    assert HINT_FRAME < OUTRO_START
+    assert OUTRO_START < TOTAL_FRAMES
+    assert LARGE_W > LOGO_W && LARGE_H > LOGO_H
     assert COMPACT_W < LOGO_W && COMPACT_H < LOGO_H
 }

@@ -1,16 +1,27 @@
 namespace flm_harness
 
-pub const TOTAL_FRAMES: u64 = 90
-pub const REVEAL_START: u64 = 4
-pub const REVEAL_END: u64 = 52
-pub const GLOSS_START: u64 = 36
-pub const GLOSS_END: u64 = 62
-pub const TAGLINE_FRAME: u64 = 54
-pub const HINT_FRAME: u64 = 62
+pub const TOTAL_FRAMES: u64 = 78
+pub const DROP_FRAMES: u64 = 10
+pub const IMPACT_FRAME: u64 = 10
+pub const REVEAL_START: u64 = 10
+pub const REVEAL_END: u64 = 44
+pub const WAVE_START: u64 = 22
+pub const GLOSS_START: u64 = 32
+pub const GLOSS_END: u64 = 50
+pub const PULSE_FRAME: u64 = 46
+pub const TAGLINE_FRAME: u64 = 46
+pub const HINT_FRAME: u64 = 52
+pub const OUTRO_START: u64 = 68
 pub const FRAME_NS: u64 = 33_000_000
 
 const TAGLINE_COLOR: u32 = 0xA1A1AA
 const HINT_COLOR: u32 = 0x71717A
+const DROP_RGB: u32 = 0xFFE4E7
+const TRAIL_RGB: u32 = 0xB5122C
+const RING_BRIGHT: u32 = 0xFFB3BC
+const RING_DARK: u32 = 0x5E0A17
+const DROP_GLYPH: u32 = 0x28BF
+const DOT_GLYPH: u32 = 0x2804
 
 priv fn text_cols(s: str) -> u64 {
     let n: u64 = 0u64
@@ -33,33 +44,93 @@ priv fn paint_cell(mut g: terminal.Grid, col: u64, row: u64, ch: u32, fg: u32, b
     )
 }
 
-priv fn skip_requested() -> bool needs { std.sys.Env } {
-    match std.sys.Env.var("FLM_NO_INTRO") {
-        .Some(v) => v.len() > 0
+priv fn env_flag(name: str) -> bool needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => {
+            let t = v.trim()
+            t.len() > 0u64 && t != "0" && t != "false"
+        }
         .None => false
     }
 }
 
-priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cell: LogoCell, frame: u64) {
+priv fn ease_out_cubic(t: f64) -> f64 {
+    let tt: f64 = std.f64.clamp(t, 0.0, 1.0)
+    let inv: f64 = 1.0 - tt
+    1.0 - inv * inv * inv
+}
+
+priv fn outro_mix(frame: u64) -> f64 {
+    if frame > OUTRO_START {
+        let span: f64 = (TOTAL_FRAMES - 1u64 - OUTRO_START).to_f64()
+        std.f64.clamp((frame - OUTRO_START).to_f64() / span, 0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+priv fn paint_prelude(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, lock_h: u64, frame: u64, outro: f64) {
+    let impact_col: u64 = ox + lock_w / 2u64
+    let impact_row: u64 = oy + lock_h / 2u64
+    if frame <= IMPACT_FRAME {
+        let t: f64 = std.f64.clamp(frame.to_f64() / DROP_FRAMES.to_f64(), 0.0, 1.0)
+        let fall: f64 = t * t
+        let y: u64 = (impact_row.to_f64() * fall).to_u64()
+        let fades: [f64; 4] = [0.0, 0.55, 0.32, 0.16]
+        for k in 1..=3u64 {
+            if y >= k {
+                let fade: f64 = fades[k]
+                let trail_rgb: u32 = mix_rgb(mix_rgb(BASE_RGB, TRAIL_RGB, fade), BASE_RGB, outro)
+                paint_cell(mut g, impact_col, y - k, DOT_GLYPH, trail_rgb, BASE_RGB)
+            }
+        }
+        let head_rgb: u32 = mix_rgb(DROP_RGB, BASE_RGB, outro)
+        paint_cell(mut g, impact_col, y, DROP_GLYPH, head_rgb, BASE_RGB)
+        return
+    }
+    let ring_end: u64 = IMPACT_FRAME + 14u64
+    if frame <= ring_end {
+        let t: f64 = (frame - IMPACT_FRAME).to_f64() / (ring_end - IMPACT_FRAME).to_f64()
+        let radius: f64 = ease_out_cubic(t) * (std.f64.sqrt((lock_w.to_f64() / 2.0) * (lock_w.to_f64() / 2.0) + lock_h.to_f64() * lock_h.to_f64()) + 2.0)
+        let x0: u64 = if ox > 4u64 { ox - 4u64 } else { 0u64 }
+        let x1: u64 = ox + lock_w + 5u64
+        let y0: u64 = if oy > 2u64 { oy - 2u64 } else { 0u64 }
+        let y1: u64 = oy + lock_h + 3u64
+        let ring_rgb: u32 = mix_rgb(mix_rgb(RING_BRIGHT, RING_DARK, t), BASE_RGB, outro)
+        for row in y0..y1 {
+            for col in x0..x1 {
+                let dx: f64 = col.to_f64() - impact_col.to_f64()
+                let dy: f64 = (row.to_f64() - impact_row.to_f64()) * 2.0
+                let dist: f64 = std.f64.sqrt(dx * dx + dy * dy)
+                if std.f64.abs(dist - radius) < 0.85 && hash01(col + frame * 7u64, row + frame * 3u64) < 0.7 {
+                    paint_cell(mut g, col, row, DOT_GLYPH, ring_rgb, BASE_RGB)
+                }
+            }
+        }
+    }
+}
+
+priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cell: LogoCell, frame: u64, outro: f64) {
     if cell.cp == 0u32 {
         return
     }
-    let t_lock: f64 = REVEAL_START.to_f64() + (cell.rank.to_f64() / 1000.0) * (REVEAL_END - REVEAL_START).to_f64()
+    let rank: f64 = ease_out_cubic(cell.rank.to_f64() / 1000.0)
+    let t_lock: f64 = REVEAL_START.to_f64() + rank * (REVEAL_END - REVEAL_START).to_f64()
     let ff: f64 = frame.to_f64()
     if ff < t_lock {
-        if frame >= 2u64 {
-            let denom: f64 = if t_lock > 2.0 { t_lock - 2.0 } else { 1.0 }
-            let p: f64 = std.f64.clamp((ff - 2.0) / denom, 0.0, 1.0)
-            let density: f64 = 0.10 + 0.42 * p
+        if frame >= REVEAL_START {
+            let denom: f64 = if t_lock > REVEAL_START.to_f64() { t_lock - REVEAL_START.to_f64() } else { 1.0 }
+            let p: f64 = std.f64.clamp((ff - REVEAL_START.to_f64()) / denom, 0.0, 1.0)
+            let density: f64 = 0.08 + 0.44 * p
             let pat: u32 = noise_pattern(cell.col, cell.row, frame, density)
-            let color: u32 = mix_rgb(DROP_DEEP, DROP_DIM, p)
+            let color: u32 = mix_rgb(mix_rgb(DROP_DEEP, DROP_DIM, p), BASE_RGB, outro)
             paint_cell(mut g, ox + cell.col, oy + cell.row, 0x2800u32 + pat, color, BASE_RGB)
         }
         return
     }
     let color: u32 = cell.fg
-    let c1: u32 = if cell.kind == 1u8 && frame > 58u64 {
-        let pulse: f64 = 0.5 + 0.5 * std.f64.sin((frame - 58u64).to_f64() * 0.15)
+    let c1: u32 = if cell.kind == 1u8 && frame > PULSE_FRAME {
+        let pulse: f64 = 0.5 + 0.5 * std.f64.sin((frame - PULSE_FRAME).to_f64() * 0.15)
         mix_rgb(color, 0xFFFFFFu32, 0.05 + 0.10 * pulse)
     } else {
         color
@@ -71,7 +142,8 @@ priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cel
         c1
     }
     let c3: u32 = if frame >= GLOSS_START && frame <= GLOSS_END {
-        let gp: f64 = ((frame - GLOSS_START).to_f64() / (GLOSS_END - GLOSS_START).to_f64()) * (lock_w + 8u64).to_f64() - 4.0
+        let tt: f64 = (frame - GLOSS_START).to_f64() / (GLOSS_END - GLOSS_START).to_f64()
+        let gp: f64 = std.f64.smoothstep(0.0, 1.0, tt) * (lock_w + 8u64).to_f64() - 4.0
         let pos: f64 = cell.col.to_f64() + (cell.row.to_f64() - 3.5) * 0.55
         let dist: f64 = std.f64.abs(pos - gp)
         let gloss: f64 = std.f64.exp(0.0 - dist * dist / 5.0) * 0.72
@@ -79,11 +151,11 @@ priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cel
     } else {
         c2
     }
-    paint_cell(mut g, ox + cell.col, oy + cell.row, cell.cp, c3, BASE_RGB)
+    paint_cell(mut g, ox + cell.col, oy + cell.row, cell.cp, mix_rgb(c3, BASE_RGB, outro), BASE_RGB)
 }
 
 pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
-    if skip_requested() {
+    if env_flag("FLM_NO_INTRO") {
         return
     }
     let h = terminal.Host.open_options(terminal.HostOptions {
@@ -99,13 +171,20 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
     let size = h.size()
     let cols: u64 = size.ws_col.to_u64()
     let rows: u64 = size.ws_row.to_u64()
+    let use_large: bool = cols >= LARGE_W + 6u64 && rows >= LARGE_H + 7u64
     let use_big: bool = cols >= LOGO_W + 4u64 && rows >= LOGO_H + 7u64
     let use_compact: bool = cols >= COMPACT_W + 2u64 && rows >= COMPACT_H + 6u64
-    if !use_big && !use_compact {
+    if !use_large && !use_big && !use_compact {
         let _ = terminal.Host.close(move h)
         return
     }
-    let art = build_logo(!use_big)
+    let art: LogoArt = if use_large {
+        build_logo_large()
+    } else if use_big {
+        build_logo(false)
+    } else {
+        build_logo(true)
+    }
     let ox: u64 = (cols - art.w) / 2u64
     let oy: u64 = if rows > art.h + 5u64 { (rows - art.h - 5u64) / 2u64 } else { 0u64 }
     let scr = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, cols.to_u16(), rows.to_u16())
@@ -113,24 +192,29 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
     let hint = "any key to skip"
     let rev: u64 = 0u64
     let buf: [u8; 256] = [0; 256]
-    for frame in 0..TOTAL_FRAMES {
+    let reduced: bool = env_flag("FLM_REDUCED_MOTION")
+    let total: u64 = if reduced { 1u64 } else { TOTAL_FRAMES }
+    for fi in 0..total {
+        let frame: u64 = if reduced { OUTRO_START - 1u64 } else { fi }
+        let outro: f64 = if reduced { 0.0 } else { outro_mix(frame) }
         for y in 0..rows {
             for col in 0..cols {
                 paint_cell(mut scr.grid, col, y, 0x20u32, BASE_RGB, BASE_RGB)
             }
         }
+        paint_prelude(mut scr.grid, ox, oy, art.w, art.h, frame, outro)
         for i in 0..art.cells.len() {
             let cell = art.cells[i]
-            paint_logo_cell(mut scr.grid, ox, oy, art.w, cell, frame)
+            paint_logo_cell(mut scr.grid, ox, oy, art.w, cell, frame, outro)
         }
-        let wave_fade: f64 = if frame > 22u64 {
-            std.f64.clamp((frame - 22u64).to_f64() / 18.0, 0.0, 1.0)
+        let wave_fade: f64 = if frame > WAVE_START {
+            std.f64.clamp((frame - WAVE_START).to_f64() / 14.0, 0.0, 1.0)
         } else {
             0.0
         }
         let rule_y: u64 = oy + art.h + 1u64
         if wave_fade > 0.0 && rule_y < rows {
-            let wave_rgb: u32 = mix_rgb(BASE_RGB, WAVE_DARK, wave_fade)
+            let wave_rgb: u32 = mix_rgb(mix_rgb(BASE_RGB, WAVE_DARK, wave_fade), BASE_RGB, outro)
             for cx in 0..art.w {
                 let pat: u32 = wave_glyph(cx, frame)
                 if pat != 0u32 {
@@ -140,7 +224,7 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
         }
         if frame >= TAGLINE_FRAME {
             let f: f64 = std.f64.clamp((frame - TAGLINE_FRAME).to_f64() / 8.0, 0.0, 1.0)
-            let tag_rgb: u32 = mix_rgb(0x3F3F46u32, TAGLINE_COLOR, f)
+            let tag_rgb: u32 = mix_rgb(mix_rgb(0x3F3F46u32, TAGLINE_COLOR, f), BASE_RGB, outro)
             let tw: u64 = text_cols(tagline)
             let ty: u64 = oy + art.h + 3u64
             if cols >= tw && ty < rows {
@@ -156,7 +240,7 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
         }
         if frame >= HINT_FRAME {
             let f: f64 = std.f64.clamp((frame - HINT_FRAME).to_f64() / 8.0, 0.0, 1.0)
-            let hint_rgb: u32 = mix_rgb(0x27272Au32, HINT_COLOR, f)
+            let hint_rgb: u32 = mix_rgb(mix_rgb(0x27272Au32, HINT_COLOR, f), BASE_RGB, outro)
             let hw: u64 = text_cols(hint)
             let hy: u64 = oy + art.h + 5u64
             if cols >= hw && hy < rows {
@@ -175,7 +259,15 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
         if !terminal.Host.show(mut h, mut scr, bytes) {
             break
         }
-        if frame + 1u64 < TOTAL_FRAMES {
+        if reduced {
+            let deadline: u64 = h.now() + 1_200_000_000u64
+            let got: i64 = h.read(deadline, mut buf)
+            if got != 0i64 {
+                break
+            }
+            break
+        }
+        if fi + 1u64 < total {
             let deadline: u64 = h.now() + FRAME_NS
             let got: i64 = h.read(deadline, mut buf)
             if got != 0i64 {
