@@ -1,0 +1,68 @@
+# Changelog
+
+Todos los cambios relevantes se documentan aquí. El formato sigue
+[Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado
+[SemVer](https://semver.org/lang/es/).
+
+## [Unreleased]
+
+### Added
+
+- **Intro Blood enriquecido** (`intro.blood`): gota cayendo con estela e impacto sincronizado con
+  el reveal, drips que se desprenden del wordmark y generan ondas, gloss sweep sobre `FLM`, fade
+  de tagline/hint, timeline de 90 frames (~3 s).
+- **Chat estilo Claude Code/Codex** (`tui_app.blood`):
+  - renderer markdown en vivo: headings, listas con sangría colgante, `**negrita**`, código
+    inline y bloques ```` ``` ```` con gutter `│` y fondo `surface`;
+  - bloque de streaming `⏺` con cursor `▌` parpadeante;
+  - tool calls con spinner de ejecución, grupos compactos y colapso
+    `… +N lines · ctrl+o to expand` (expansión completa con `ctrl+o`, tope 400 líneas);
+  - statusline con tokens (`usage` SSE) y duración del turno (`12.3k tok · 1.5s · ● ready`) y
+    tiempo transcurrido mientras trabaja;
+  - `/help`, manejo local de slash desconocidos, scroll con `PgUp/PgDn/Home/End`;
+  - ticker de animación (80 ms) con spinner continuo, pulso sutil del borde del composer y cursor
+    de streaming; sin redraws en idle.
+- **Models picker**: fila seleccionada con fondo `#18181B`, contexto compacto (`128k`), estado de
+  carga con spinner y `—` para valores ausentes.
+- **Documentación profesional**: `README.md` reescrito, `docs/GUIDE.md`, `docs/INTRO.md` con
+  propuestas, `CHANGELOG.md`, `COMMITS.md` (convención + leyenda de emojis), `CONTRIBUTING.md`,
+  `THIRD-PARTY-NOTICES.md`.
+- **Skills oficiales del proyecto** en `.commandcode/skills/`: `flm-tui`, `flm-freellmapi`,
+  `flm-intro`, `flm-tools`, `flm-release`.
+- **Scripts**: `scripts/validate-commit.sh` para validar el formato de commits.
+
+### Changed
+
+- `freellm.blood`: `CompletionOutcome` ahora incluye `usage` capturado del chunk SSE final;
+  `Usage` deriva `std.Eq`.
+- `TuiMsg.TurnDone` incluye `elapsed_ms` y `tokens`; el worker mide duración y suma tokens por
+  turno.
+- `Rose` amplía tokens (`select_bg`, `code_bg`, `code_fg`, `accent_dim`) y deja de derivar `Copy`
+  por tamaño.
+- `run_tui()` y `main.run()` requieren `std.sys.Clock` para el ticker de animación.
+
+### Fixed
+
+- Tool calls consecutivas ya no generan líneas en blanco entre sí.
+- El worker no puede dejar el progreso de models colgado: el spinner lo anima el ticker.
+- Los marcadores markdown sin cerrar durante streaming se muestran literales (sin parpadeo).
+
+## [0.1.0] - 2026-12-31
+
+### Added
+
+- Proyecto Blood 0.0.28 `flm_harness` con binario único `flm`.
+- Configuración FreeLLMAPI extraída de empryo: `config.json`, `~/.config/flm-harness/config.json`
+  y key en `~/.config/flm-harness/api-key` (`0600`) o `$FREELLM_API_KEY`.
+- Cliente FreeLLMAPI: catálogo de modelos con detección de tools por `supported_parameters`,
+  `complete`, `stream_complete` SSE con tool calls fragmentadas y reintentos con backoff +
+  `Retry-After`; transporte `Client.Reactor` con `allow_private_ips` y `tls.Unaudited`.
+- CLI: `flm` (TUI), `flm tui`, `flm models`, `flm chat`, `flm agent`, `flm help`.
+- Loop de agente headless con `read_file`, `list_dir`, `write_file`, `run_command` y
+  `ToolPolicy` (write/shell OFF por defecto).
+- TUI full-screen con flujo Menu/Models/Chat (`j/k`, `space`, `enter`, `esc`), modal de inicio con
+  gota + `FLM`, paleta BloodUI zinc + acento Blood `#DC1F3A`, composer redondeado, statusline
+  sobria, conversación `❯`/`⏺` con tool calls colapsables y `ctrl+o`.
+- Intro animado con mar de sangre (simulación adaptada de `scaryrawr/lolblood`, MIT) y reveal del
+  logo `FLM`; skippable con tecla o `FLM_NO_INTRO=1`.
+- Suite de tests offline (config, freellm, tools, agent, TUI, intro) y `blood lint` limpio.

@@ -1,42 +1,142 @@
 # flm-harness
 
-Harness en Blood sobre FreeLLMAPI (`https://freellmapi.ygg/v1`).
+Harness de agentes en **Blood 0.0.28** que habla con **FreeLLMAPI** (`https://freellmapi.ygg/v1`)
+y se distribuye como un **binario único**: ejecutar `flm` abre una TUI full-screen minimalista
+inspirada en **Codex CLI / Claude Code** con identidad **Blood** (acento arterial `#DC1F3A`).
 
-## Config
+```
+❯ Responde en espanol con un titulo markdown, una lista y un bloque de codigo
 
-La config de `freellmapi.ygg` se extrajo de empryo a `config.json`:
+⏺ Ejemplo de Código en Blood
 
-- `baseURL`, `modelsAPI`, `envVar` (`FREELLM_API_KEY`), `defaultModel` (`auto`).
-- Copia desplegable en `~/.config/flm-harness/config.json` (o `$FLM_CONFIG`).
-- Key: `$FREELLM_API_KEY`, o `~/.config/flm-harness/api-key` (modo 0600).
+  • Breve introducción al lenguaje Blood.
+  • Cómo se declara una variable y se imprime.
+  • Un pequeño ejemplo funcional.
+
+  │ # Declarar una variable y mostrarla
+  │ msg = "¡Hola, mundo!"
+  │ print(msg)
+```
+
+## Highlights
+
+- **Un comando, un binario**: `flm` abre la TUI; `flm models`, `flm chat`, `flm agent` y `flm help`
+  siguen disponibles para scripting.
+- **Intro animado Blood**: mar de sangre basado en simulación de olas viscosas sobre half-blocks,
+  gota cayendo, logo `FLM` que sangra fila por fila, drips con ondas, gloss sweep y fade del
+  tagline. Se omite con cualquier tecla o `FLM_NO_INTRO=1`.
+- **Chat estilo Claude Code / Codex**: markdown en vivo (headings, listas, negrita, código inline y
+  bloques con gutter `│`), cursor parpadeante al streamear, tool calls colapsadas con spinner de
+  ejecución y `ctrl+o`, usage/tiempo por turno en la statusline.
+- **Router real**: streaming SSE con reintentos/backoff, detección de modelos `ready` y `tools`
+  vía `supported_parameters`, headers `X-Routed-Via` / `X-Request-Id`.
+- **Tool policy segura**: `write_file` y `run_command` están **OFF por defecto** (`/write`,
+  `/shell` o `space` en el menú para activar).
+- **Docs y skills oficiales**: guía completa en [`docs/GUIDE.md`](docs/GUIDE.md), propuestas de
+  intro en [`docs/INTRO.md`](docs/INTRO.md), skills en `.commandcode/skills/`.
+
+## Quick start
+
+### Requisitos
+
+- **Blood 0.0.28** (fijado en `package.lock`).
+- **Clang 16+** y `lld` en `PATH` para `blood check` / `blood build`. En este entorno:
+
+```sh
+export PATH="$HOME/.blood/bin:/nix/store/2lpivvfc9izw43sgwivn6kxjail5c560-clang-wrapper-21.1.8/bin:/nix/store/7sqyvzclcjwy7jrflx4v62pbqchb08i0-lld-21.1.8/bin:$PATH"
+```
+
+### Build e instalación
+
+```sh
+blood check && blood test && blood lint
+blood build -o flm
+mkdir -p ~/.local/bin && cp flm ~/.local/bin/flm
+flm
+```
+
+El binario resultante (~2.9 MB) no tiene dependencias de runtime.
+
+### Configuración
+
+`config.json` (o `$FLM_CONFIG`) contiene la configuración del router:
+
+```json
+{
+  "provider": "freellmapi",
+  "baseURL": "https://freellmapi.ygg/v1",
+  "modelsAPI": "https://freellmapi.ygg/v1/models",
+  "envVar": "FREELLM_API_KEY",
+  "defaultModel": "auto"
+}
+```
+
+- Copia desplegable: `~/.config/flm-harness/config.json`.
+- API key: `$FREELLM_API_KEY` o `~/.config/flm-harness/api-key` (modo `0600`).
+- TLS: `http.tls.Live` + `tls.Unaudited` con el trust bundle del sistema (incluye la CA interna
+  de Caddy para `*.ygg`).
 
 ## Comandos
 
 ```sh
-flm                                          # binario único: abre la TUI (Menu · Chat · Models)
-flm models                                   # catálogo: total / ready / ready+tools
-flm chat [--model M] [--stream] <texto>      # completion (streaming SSE con --stream)
+flm                                           # TUI: Menu · Chat · Models (+ intro)
+flm tui                                       # alias explícito de la TUI
+flm models                                    # catálogo: total / ready / ready+tools
+flm chat [--model M] [--stream] <texto>       # completion; --stream usa SSE
 flm agent [--model M] [--write] [--shell] [--max-steps N] <texto>
-                                             # loop de tool-calling: read_file, list_dir, write_file, run_command
-flm help                                     # ayuda
+                                              # loop de tool-calling
+flm help                                      # ayuda
 ```
 
-## TUI (`flm` / `flm tui`)
+Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
 
-Full-screen con `pkg/tui`, flujo de **gentle-ai** (Menu/Models/Chat con `j/k`, `space`,
-`enter`, `esc`) y estética minimalista **Codex/Claude Code** con tokens **BloodUI**:
-fondo `#09090B`, texto `#FAFAFA`, secundario `#A1A1AA`, terciario `#71717A`, bordes `#27272A`,
-superficie `#111113`, acento Blood `#DC1F3A` (error `#FF4057`), éxito `#4ADE80`, warning `#FBBF24`.
-Layout sin marco pesado y con aire: root padding, header breadcrumb `flm / <pantalla>` + `via`,
-divider hairline, **modal de inicio** redondeada (card `surface`, borde `border_focus`, padding
-2×2) con logo grande **gota + `FLM`** de 8 filas (drop en Blood, wordmark en gradiente neutro),
-tagline `flm-harness 0.1.0 · Agents · Blood`, divider acento, `MENU`, cursor `▌` y footer de
-teclas; prompt box redondeado más alto (`padding: 1×1`, `❯ Message flm…`); sin línea de ayuda
-persistente; statusline `model · cwd · write/shell · ● ready` (o `⠋ <verbo>` / `✗ error`).
+## TUI
 
-Tipografía: la TUI de terminal no puede cambiar la fuente del emulador. Claude Code recomienda
-**JetBrains Mono / JetBrainsMono Nerd Font 13–14 px** (VS Code `chat.fontSize: 14`, Ghostty
-`font-size = 14`); OpenCode tampoco fija fuente (se configura en la terminal). Recomendado:
+### Flujo y pantallas
+
+- **Intro** (`~3 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva): gota cayendo →
+  splash → reveal del logo `FLM` con oleadas por fila → gloss sweep + drips → tagline y hint.
+- **Menu**: `j/k` o `↑/↓` navega, `enter` entra, `space` activa/desactiva `write_file` /
+  `run_command`, `q` sale. Opciones: Chat, Models, write_file, run_command, Clear transcript, Quit.
+- **Chat**: `enter` envía, `↑/↓` scroll, `PgUp/PgDn` ±10 líneas, `Home`/`End` van al tope/final,
+  `esc` vuelve al menú (o limpia el input), `ctrl+o` expande/colapsa outputs de tools, `Ctrl-C`
+  sale.
+- **Models**: catálogo real con contexto (`128k`), tools y estado ready; fila seleccionada con
+  fondo `#18181B`; `j/k` mueve, `enter` fija, `r` recarga, `esc` vuelve.
+
+### Slash commands
+
+| Comando | Acción |
+| --- | --- |
+| `/help` | Lista de comandos y teclas |
+| `/model [id]` | Fija el modelo o abre el picker si no lleva id |
+| `/clear` | Limpia el transcript |
+| `/write` | Alterna permiso `write_file` |
+| `/shell` | Alterna permiso `run_command` |
+| `/quit` | Sale de la TUI |
+
+Comandos desconocidos no se envían al modelo: generan una nota local.
+
+### Render del chat
+
+- **Markdown**: headings (`#`…`####`), listas `-`/`*`/`+`/`1.` con sangría colgante, negrita
+  `**texto**`, código inline `` `x` `` y fences ```` ``` ```` con gutter `│` y fondo `surface`.
+- **Streaming**: bloque `⏺` en vivo con markdown parcial, cursor `▌` parpadeante y spinner en la
+  statusline con verbo rotativo + tiempo transcurrido.
+- **Tool calls**: `⏺ Read(config.json)  ⎿ …`; mientras corre muestra spinner; al colapsar con varias
+  líneas añade `… +N lines · ctrl+o to expand`. `ctrl+o` muestra todo con prefijo `  ⎿ ` / `    `.
+- **Statusline**: `model · cwd · write/shell` a la izquierda; a la derecha `⠋ <verbo>…`,
+  `12.3k tok · 1.5s · ● ready` o `✗ error`.
+- **Animaciones minimalistas**: ticker a ~12.5 fps solo mientras hay trabajo (`Tick` 80 ms), pulso
+  sutil del borde del composer, cursor de streaming; sin redraws cuando está idle.
+- **Reglas de estilo**: sin etiquetas `you`/`me` en el transcript; sin la cadena "FreeLLMAPI" en
+  header/título (`flm / chat`, `via <routed>`); línea de ayuda persistente eliminada.
+
+### Tipografía recomendada
+
+La TUI no puede cambiar la fuente del emulador. Claude Code recomienda **JetBrains Mono /
+JetBrainsMono Nerd Font 13–14 px** (VS Code `chat.fontSize: 14`, Ghostty `font-size = 14`);
+OpenCode tampoco fija fuente. Recomendado:
 
 ```ini
 # Ghostty / kitty / Alacritty
@@ -44,50 +144,56 @@ font-family = "JetBrainsMono Nerd Font"
 font-size   = 14
 ```
 
-Conversación estilo Claude Code: `❯` prompt, `⏺` respuesta, tool calls colapsadas a una línea
-`⏺ Read(config.json)  ⎿ { … }` / `⏺ Bash($ ls -la)  ⎿ …` con `ctrl+o to expand`; `ctrl+o` alterna
-verbose y muestra el output completo con prefijo `  ⎿ `; verbos de spinner variables
-(Pensando, Razonando, Trabajando…).
+## Arquitectura
 
-Al abrir la TUI se reproduce un **intro animado** de ~2.8 s: un mar de sangre en half-blocks
-(`▀`, rampa arterial de 64 tonos, olas viscosas con reflejos y gotas) sobre el que se revela fila
-por fila la gota + `FLM` gigante (gradiente hueso → sangre), con oleadas sincronizadas, tagline
-`flm-harness 0.1.0 · Agents · Blood` y `any key to skip`. Se omite con `FLM_NO_INTRO=1`.
-El motor líquido está adaptado de [`scaryrawr/lolblood`](https://github.com/scaryrawr/lolblood)
-(bloodcat, MIT © 2026 Mike Wallio) en `blood_pool.blood`; el renderer raw (Host + Screen diff)
-vive en `intro.blood`.
-
-Pantallas y teclas (como gentle-ai):
-
-- **Menu**: `j/k` (o ↑/↓) navega, `enter` selecciona, `space` activa/desactiva
-  `[ ] write_file` y `[ ] run_command`, `q` sale. Opciones: Chat, Models, write_file,
-  run_command, Clear transcript, Quit.
-- **Models**: lista el catálogo real de FreeLLMAPI (contexto, tools, ready); `j/k` mueve,
-  `enter` fija el modelo, `r` recarga, `esc` vuelve al menú.
-- **Chat**: `enter` envía, `↑/↓` scroll, `esc` vuelve al menú (o limpia el input si hay texto);
-  dentro del input: `/model <id>`, `/model` (abre el picker), `/clear`, `/write`, `/shell`,
-  `/quit`; `Ctrl-C` sale.
-
-El trabajo de red/tools corre en un worker (`scope` + `fork`) que streamea `TuiMsg` al loop de UI
-mediante canal + `WakeChannel`; el historial de conversación persiste entre turnos.
-
-Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
-
-## Build e instalación (binario único)
-
-```sh
-export PATH="$HOME/.blood/bin:/nix/store/2lpivvfc9izw43sgwivn6kxjail5c560-clang-wrapper-21.1.8/bin:/nix/store/7sqyvzclcjwy7jrflx4v62pbqchb08i0-lld-21.1.8/bin:$PATH"
-blood check && blood test && blood lint
-blood build -o flm
-mkdir -p ~/.local/bin && cp flm ~/.local/bin/flm
-flm   # un solo comando, sin dependencias de runtime
+```
+main.blood          CLI + wiring de servicios (HTTP Reactor, TLS, terminal, Clock)
+config.blood        carga de config.json y API key
+freellm.blood       cliente FreeLLMAPI: models, complete, stream_complete (SSE + usage)
+tools.blood         schemas y dispatch de read_file/list_dir/write_file/run_command + ToolPolicy
+agent.blood         loop headless para `flm agent`
+tui_app.blood       TUI: estado, reducer, markdown renderer, draw, worker y ticker
+blood_pool.blood    simulación líquida adaptada de lolblood (MIT)
+intro.blood         renderer raw del intro (Host + Screen diff, alt-screen)
+*_tests.blood       tests de config, freellm, tools, agent, TUI e intro
 ```
 
-## Notas
+El worker de red/tools corre en `scope` + `fork` y streamea `TuiMsg` a la UI por canal +
+`WakeChannel`. Un ticker ligero (`80 ms`) emite `TuiMsg.Tick`; el reducer solo pide `Redraw`
+cuando hay trabajo activo. El intro corre en raw antes de `tui.run` usando `terminal.Host` y
+`terminal.Screen` (diff encoder nativo).
 
-- Transporte: `http.Client.Reactor` con `allow_private_ips: true` (Yggdrasil es IPv6 no global),
-  `http.tls.Live` + `tls.Unaudited` (TLS puro de Blood; pendiente `tls.awslc` si se resuelve el
-  build FFI en el sandbox), y `http.Client.Retry` con backoff + `Retry-After` (4 intentos).
-- `HttpStream.open` no soporta la dirección IPv6 de Ygg (`address family not supported`), así que
-  el streaming SSE usa `Client.open` + `read_body` + `SseParser`.
-- Tests offline: `http.Client.Stub`, `std.sys.MemFs`, `std.sys.Process.Test`, `std.sys.Env.Fixed`.
+## Documentación
+
+- [`docs/GUIDE.md`](docs/GUIDE.md) — guía profesional: arquitectura, configuración, protocolo del
+  router, workflows de desarrollo, extensión y troubleshooting.
+- [`docs/INTRO.md`](docs/INTRO.md) — propuestas y detalles del intro ASCII/animado.
+- [`CHANGELOG.md`](CHANGELOG.md) — historial de cambios (Keep a Changelog).
+- [`COMMITS.md`](COMMITS.md) — convención de commits con emoji y leyenda completa.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — flujo de contribución y calidad.
+- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — atribuciones (lolblood, MIT).
+- `.commandcode/skills/` — skills oficiales del proyecto: `flm-tui`, `flm-freellmapi`,
+  `flm-intro`, `flm-tools`, `flm-release`.
+
+## Notas técnicas
+
+- **Yggdrasil IPv6**: `http.Client.Reactor` con `allow_private_ips: true`; `HttpStream.open` no
+  soporta la dirección IPv6 de Ygg (`address family not supported`), por eso el SSE usa
+  `Client.open` + `read_body` + `SseParser`.
+- **Retries**: `http.Client.Retry` con 4 intentos, backoff 250 ms → 4 s, deadline 120 s y respeto
+  de `Retry-After`.
+- **Selección de modelos**: el flag de tools viene en `supported_parameters`, no en
+  `supports_tools`; `ready` viene de `execution_status`.
+- **Tests offline**: `http.Client.Stub`, `std.sys.MemFs`, `std.sys.Process.Test`,
+  `std.sys.Env.Fixed`, `tui.TestApp`.
+
+## Estado
+
+Versión `0.1.0` — pre-alpha, igual que Blood. Ver [`CHANGELOG.md`](CHANGELOG.md).
+
+## Créditos
+
+- Motor líquido del intro adaptado de [`scaryrawr/lolblood`](https://github.com/scaryrawr/lolblood)
+  (bloodcat, MIT © 2026 Mike Wallio) — ver [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+- Tokens de color basados en [BloodUI](https://blood-ui.com/docs/) y estética inspirada en
+  Claude Code / Codex CLI.

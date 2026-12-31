@@ -1,0 +1,316 @@
+# Guía profesional de flm-harness
+
+Esta guía cubre el proyecto completo: arquitectura, configuración, protocolo del router,
+desarrollo, testing, extensión y operación. Para inicio rápido ver [`README.md`](../README.md).
+
+## 1. Visión general
+
+`flm-harness` es un cliente de agentes LLM escrito íntegramente en Blood que combina:
+
+- un **router HTTP** OpenAI-compatible (FreeLLMAPI sobre Yggdrasil IPv6),
+- un **loop de tools** (`read_file`, `list_dir`, `write_file`, `run_command`),
+- una **TUI full-screen** estilo Codex/Claude Code con identidad Blood,
+- un **intro animado** con simulación líquida y half-blocks.
+
+Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
+
+## 2. Arquitectura
+
+```
+┌──────────────────────────── main.blood ───────────────────────────┐
+│  CLI: flm | tui | models | chat | agent | help                    │
+│  provide { Host, PoolTasks, Libc, ExitCleanup, terminal.*,        │
+│            http.DnsLookup, tls.Unaudited, http.tls.Live,          │
+│            http.Client.Reactor(allow_private_ips), Retry }        │
+└───────────────┬───────────────────────────────────────────────────┘
+                │ run_tui()
+                ▼
+     intro.blood (Host + Screen, alt-screen, 30fps)
+                ▼
+┌─────────────────────────── tui_app.blood ─────────────────────────┐
+│ state: TuiState (transcript, pending, policy, scroll, spin…)      │
+│ update(TuiMsg) → tui.Action (Redraw | Quit | None)                │
+│ build_display(state, cols) → Vec<DisplayLine> con StyledSpan      │
+│ draw(state, View) → header, transcript, composer, statusline      │
+│                                                                   │
+│ scope {                                                           │
+│   fork worker_loop: recv Job → run_job / list_models              │
+│        run_job: stream_complete (SSE) → tool dispatch → loop      │
+│        emite TuiMsg por Channel + WakeChannel                     │
+│   fork ticker_loop: Clock.sleep(80ms) → TuiMsg.Tick               │
+│ }                                                                 │
+└───────┬───────────────────────────────┬───────────────────────────┘
+        │ http.Client                  │ tools.blood
+        ▼                              ▼
+ freellm.blood                 read_file / list_dir / write_file /
+ (models, complete,            run_command (ToolPolicy gates)
+  stream_complete SSE)         config.blood (config + api-key)
+```
+
+### Responsabilidades por archivo
+
+| Archivo | Rol |
+| --- | --- |
+| `main.blood` | Parseo CLI, wiring de servicios y `provide` root. |
+| `config.blood` | `Config` desde `config.json`, `load_api_key`. |
+| `freellm.blood` | Cliente OpenAI-compatible contra FreeLLMAPI (`models`, `complete`, `stream_complete`, `usage`). |
+| `tools.blood` | Schemas y dispatch de herramientas; `ToolPolicy { write, shell }`. |
+| `agent.blood` | Loop headless usado por `flm agent`. |
+| `tui_app.blood` | Estado TUI, reducer, renderer markdown, layout, worker y ticker. |
+| `blood_pool.blood` | Simulación de líquido adaptada de lolblood (MIT). |
+| `intro.blood` | Renderer raw del intro y timeline. |
+| `*_tests.blood` | Suite offline (config, freellm, tools, agent, tui, intro). |
+
+## 3. Toolchain y build
+
+- Blood **0.0.28** fijado (`package.blood`, `package.lock`); es pre-alpha y no hay compatibilidad
+  hacia atrás.
+- Clang 16+ y `lld` requeridos para native build. PATH usado en este entorno:
+
+```sh
+export PATH="$HOME/.blood/bin:/nix/store/2lpivvfc9izw43sgwivn6kxjail5c560-clang-wrapper-21.1.8/bin:/nix/store/7sqyvzclcjwy7jrflx4v62pbqchb08i0-lld-21.1.8/bin:$PATH"
+```
+
+- Dependencias directas (`package.blood`):
+  `http`, `http.tls`, `tls`, `tui`, `terminal`, `ui.tokens`.
+- `tui` requiere `allow_ffi` (símbolos del linker, sin C sources) y `ffi: Ffi {}` en la app.
+- Grants relevantes: `http/schedule → Clock`, `http/tls.io → Fs, Net`.
+
+### Ciclo de desarrollo
+
+```sh
+blood check          # parse + types + effects, rápido
+blood test           # tests nativos (incluye VM), debe pasar 100%
+blood lint           # 0 findings obligatorio
+blood build -o flm   # binario único
+cp flm ~/.local/bin/flm
+```
+
+Verificación interactiva recomendada (sin abrir una terminal real):
+
+```sh
+tmux new-session -d -s flmtest -x 96 -y 40 "TERM=xterm-256color COLORTERM=truecolor flm"
+sleep 2; tmux capture-pane -t flmtest -p
+```
+
+Para tests rápidos de UI es preferible `tui.TestApp` (headless, determinista). Para el intro se
+puede usar `FLM_NO_INTRO=1` o `script`/tmux.
+
+## 4. Configuración y credenciales
+
+### Fuentes de config
+
+1. `$FLM_CONFIG` (ruta a JSON).
+2. `~/.config/flm-harness/config.json`.
+3. `./config.json` (copia del repo).
+
+Campos:
+
+- `baseURL`: base del router, p. ej. `https://freellmapi.ygg/v1`.
+- `modelsAPI`: endpoint de catálogo (por defecto `${baseURL}/models`).
+- `envVar`: variable de entorno de la key (`FREELLM_API_KEY`).
+- `defaultModel`: modelo inicial (`auto`).
+- `provider`, `name`: metadatos.
+
+### API key
+
+1. `$FREELLM_API_KEY`.
+2. `~/.config/flm-harness/api-key` (permisos `0600` recomendados).
+
+Errores de config/key salen por `FlmError` con mensaje legible y exit code 1.
+
+## 5. Protocolo FreeLLMAPI
+
+### Transporte
+
+- **Yggdrasil**: direcciones IPv6 no globales → `http.Client.Reactor` con
+  `allow_private_ips: true`.
+- **TLS**: `http.tls.Live` + `tls.Unaudited` (TLS puro de Blood). El bundle del sistema incluye la
+  CA interna de Caddy que firma `*.ygg`. `tls.awslc` quedó descartado por el build FFI en este
+  entorno.
+- **Streaming**: `HttpStream.open` rechaza la IPv6 Ygg (`address family not supported`); por eso
+  `stream_complete` usa `http.Client.open` + `read_body` + `SseParser`, con
+  `OpenedResponse.into_parts(move opened)` y `BodyHandle.close_quiet`.
+- **Retries**: `http.Client.Retry` (4 intentos, backoff 250 ms→4 s, deadline 120 s,
+  `Retry-After` ≤ 5 s). El router ya hace failover interno: un turno con tool call puede tardar
+  >30 s; no reducir timeouts agresivamente.
+
+### Endpoints y detalles
+
+- `GET /models`: catálogo. El soporte de tools se detecta en `supported_parameters`
+  (no existe `supports_tools` como campo fiable). `ready` viene de `execution_status == "ready"`.
+  Hay ~318 modelos / ~96 ready / ~51 ready+tools; virtuals `auto`, `auto:<profile>`, `fusion`.
+- `POST /chat/completions`:
+  - mensajes con `tool_calls` / `tool_call_id` (omit empty);
+  - `stream: true` envía chunks SSE con `delta.content` y `delta.tool_calls` fragmentados;
+  - el tramo final puede ser un chunk **solo usage** (`choices: []`) — se captura `sc.usage` y se
+    ignora para contenido;
+  - headers útiles: `X-Routed-Via`, `X-Request-Id` (se muestran en UI/CLI);
+  - los modelos pueden devolver múltiples tool calls; el worker los ejecuta en orden y reinyecta
+    resultados como rol `tool`.
+- Headers opcionales del router: `X-FreeLLM-Task-Type`, `X-FreeLLM-Cache: on|off`.
+- Límite de pasos del agente: 8 iteraciones por turno; al exceder se emite `TurnError`.
+
+### Uso de tokens
+
+`Usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`) se propaga:
+`StreamChunk.usage → CompletionOutcome.usage → run_job (suma por turno) → TuiMsg.TurnDone.tokens →
+statusline`.
+
+## 6. TUI en detalle
+
+### Estado y mensajes
+
+- `TuiState`: `model`, `cwd`, `transcript`, `input`, `pending`, `busy`, `status`, `routed`,
+  `policy`, `scroll`, `spin`, `turn_spin`, `tool_running`, `last_tokens`, `last_ms`, pantalla,
+  cursor de menú/models, `expand_tools`.
+- `TuiMsg`: `Redraw`, `Tick`, `Delta`, `TurnDone`, `TurnError`, `ToolStarted`, `ToolFinished`,
+  `ModelsLoaded`, `ModelsError`.
+- El reducer `update()` es puro/simple y devuelve `tui.Action`; los tests lo ejercitan directo.
+- `handle_event()` mapea teclas por pantalla; `Ctrl-C` sale; `Ctrl-O` alterna `expand_tools`.
+
+### Renderer de chat (`build_display`)
+
+Cada `DisplayLine` lleva `prefix`, `body` (texto plano, útil para tests) y `spans: Vec<StyledSpan>`
+(`kind` semántico). Estilos resueltos en `span_style()` / `prefix_style()` / `body_style()`.
+
+Markdown soportado:
+
+- **Headings** `#`–`####`: H1 acento Blood bold, H2 blanco bold, H3+ peach bold.
+- **Listas** `-`, `*`, `+`, `•`, `1.`: bullet `•` acento; sangría colgante con `spaces(indent)`;
+  wrap calculado sobre el ancho disponible menos indent.
+- **Inline**: `**bold**` y `` `code` `` (fondo `#1C1C1F`, fg `#F4D9DB`); marcadores sin cerrar se
+  muestran literales (streaming estable).
+- **Code fences** ```` ```lang ````: se omite la fence; cada línea se renderiza con prefijo
+  `  │ ` (fg `border_focus`), texto peach y fondo `surface`; soporta wrap de líneas largas.
+- **Blockquotes** `> `: barra `│ ` + texto italic subtext.
+- **HRegla** `---` / `***` / `___`: línea `─` muted.
+- **Párrafos**: líneas en blanco colapsadas a un spacer interno.
+
+Tool calls:
+
+- Header resumido por tool: `Read(path)`, `List(path)`, `Write(path, N bytes)`,
+  `Bash($ cmd)`, o `name(preview(args))`.
+- Colapsado: primera línea de output inline `  ⎿ <l1>`; si hay más de una línea, hint
+  `… +N lines · ctrl+o to expand`.
+- Expandido (`ctrl+o`): header `⏺ …` y output con `  ⎿ ` / `    `, tope 400 líneas + aviso de
+  truncado.
+- Running: última entry tool con `tool_running = true` usa glifo de spinner en el prefijo.
+
+Streaming:
+
+- `pending` se renderiza como markdown en vivo con prefijo `⏺ ` y cursor `▌` que parpadea con
+  `(spin % 8) < 6`; el ancho de wrap reserva 1 celda para el cursor.
+- Si no hay texto aún, se muestra `⠋ <verbo>…` (Pensando, Razonando, Trabajando, Componiendo,
+  Planificando, Revisando; cambia cada 24 ticks ≈ 1.9 s).
+
+### Layout y tokens
+
+- Root: `padding 1×1`, fondo `#09090B`.
+- Header: `flm / <pantalla>` + `via <routed>` a la derecha; divider hairline.
+- Chat: transcript `justify: .End`, composer redondeado con padding `1×1` y borde que pulsa
+  (`#5A1520` ↔ `#52525B`) mientras `busy`; statusline.
+- Alturas: `view_h = rows - 10` en Chat (header 1 + divider 1 + composer 5 + status 1 + padding
+  vertical 2); `draw_models` usa `rows - 5` y descuenta header/hint.
+- Modal Home: card `#111113` con borde `#52525B`, padding 2×2, logo gota + `FLM` 8 filas;
+  variante compacta si `rows < 36 || cols < 60`.
+- Tokens: base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`, overlay
+  `#71717A`, text `#FAFAFA`, subtext `#A1A1AA`, acento Blood `#DC1F3A`, accent_dim `#5A1520`,
+  error `#FF4057`, success `#4ADE80`, warning `#FBBF24`, bordes `#27272A` / `#52525B`.
+
+### Concurrencia y ticker
+
+- El worker (`fork`) no puede tocar servicios no-shareable: por eso `run_command` usa
+  `std.sys.command("sh")` + `-c` en vez de `shell_command` (`std.sys.Env` bloqueaba el fork).
+- El ticker (`ticker_loop`) duerme con `std.sys.Clock.sleep(std.time.nanos(80_000_000))` y envía
+  `TuiMsg.Tick`; el reducer solo devuelve `Redraw` si `busy` o hay carga de Models. Al cerrar la
+  TUI se cierran `jobs` e `inbox`, los forks terminan y se liberan sinks/canales.
+- `WakeChannel` + `Waker` despiertan el loop de la TUI para cada mensaje o tick.
+
+## 7. Herramientas y seguridad
+
+| Tool | Descripción | Gate |
+| --- | --- | --- |
+| `read_file` | Lee archivo (límite de tamaño en `tools.blood`) | siempre |
+| `list_dir` | Lista directorio | siempre |
+| `write_file` | Escribe archivo | `ToolPolicy.write` (OFF) |
+| `run_command` | Ejecuta comando shell | `ToolPolicy.shell` (OFF) |
+
+- Activación: `/write`, `/shell` en chat; `space` sobre el item en Home; flags `--write`/`--shell`
+  en `flm agent`.
+- Si una tool está denegada, el resultado devuelto al modelo explica el motivo; no se ejecuta.
+- No hay eval de strings de usuario en shell fuera de `run_command`; el binario no abre red más
+  allá de los endpoints configurados.
+
+## 8. Extender el proyecto
+
+### Añadir un `TuiMsg`
+
+1. Agregar variante en `enum TuiMsg`.
+2. Manejar en `update()` devolviendo `tui.Action`.
+3. Emitir desde worker/ticker con `emit(sink, waker, ...)`.
+4. Tests en `tui_tests.blood` y `blood check`.
+
+### Añadir un estilo markdown
+
+1. `span_style()`: mapear `kind` → `tui.Style`.
+2. `parse_inline()` o `render_markdown()`: emitir `StyledSpan { text, kind }`.
+3. Test de `build_display` validando `spans[i].kind` y body plano.
+
+### Añadir una tool
+
+1. `tools.blood`: schema en `tool_specs()`, rama en `dispatch_tool()` + helper con gate si
+   corresponde.
+2. `tui_app.blood`: formato legible en `format_tool_call()`.
+3. Test offline en `tools_tests`/`tui_tests` (usar `std.sys.MemFs`/`Process.Test`).
+
+### Añadir un slash command
+
+1. `submit_text()` antes del envío al worker; devolver `Redraw`/`Quit`.
+2. Actualizar `/help` y README.
+3. Test en `tui_tests.blood`.
+
+### Añadir animación al intro
+
+Ver [`docs/INTRO.md`](INTRO.md). Puntos clave: `LOGO_START`, `LOGO_ROW_STEP`, `TOTAL_FRAMES`,
+`DRIP_SPAWN`/`DRIP_COL`, `blend_rgb`; los splashes usan coordenadas de píxel (`2 × fila`).
+
+## 9. Calidad y checklist de PR/commit
+
+Antes de commitear:
+
+```sh
+blood check && blood test && blood lint
+blood build -o flm
+```
+
+- Tests nuevos para lógica nueva (reducer, markdown, tools, usage).
+- Verificación visual en tmux para cambios de layout/intro/chat.
+- `blood lint` 0 findings.
+- Commit según [`COMMITS.md`](../COMMITS.md): `<emoji> <type>(<scope>): <summary>`; **sin**
+  trailer de co-autor del agente.
+- Actualizar [`CHANGELOG.md`](../CHANGELOG.md) bajo `[Unreleased]` cuando corresponda.
+
+## 10. Troubleshooting
+
+| Síntoma | Causa / solución |
+| --- | --- |
+| `clang`/`lld` no encontrado | Exportar el PATH de toolchain (sección 3). |
+| `address family not supported` | Usar `Client.open` + `read_body` + `SseParser` (ya implementado); no `HttpStream.open`. |
+| HTTP error sin detalle | Revisar `FlmError.Http`/headers `X-Routed-Via`; suele ser failover transitorio del router; hay retries. |
+| `Text file busy` al instalar `flm` | Un proceso `flm` viejo retiene el binario: `pkill -x flm` y reinstalar. |
+| Intro demasiado largo / CI | `FLM_NO_INTRO=1` o enviar cualquier tecla. |
+| No aparecen tools en modelos | El router expone `supported_parameters: ["tools"]`; `model_has_tools` también acepta `supports_tools`. |
+| Worker no compila por servicio | Un `fork` no puede usar servicios no-shareable (p. ej. `std.sys.Env`); usar `std.sys.command("sh")` u otro patrón. |
+| TLS con `*.ygg` falla | Verificar trust bundle (CA Caddy presente) y que `tls.Unaudited` esté en `provide`. |
+| Modelos colgados en loading | El ticker requiere `std.sys.Clock` en `needs` de `run_tui` y `main.run`. |
+
+## 11. Referencias internas
+
+- [`README.md`](../README.md) — overview y quick start.
+- [`docs/INTRO.md`](../docs/INTRO.md) — intro y propuestas.
+- [`COMMITS.md`](../COMMITS.md) — convención y leyenda de commits.
+- [`CHANGELOG.md`](../CHANGELOG.md) — cambios.
+- [`CONTRIBUTING.md`](../CONTRIBUTING.md) — flujo de contribución.
+- [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md) — atribuciones.
+- `.commandcode/skills/` — skills operativas del proyecto.
