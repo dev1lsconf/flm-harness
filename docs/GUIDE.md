@@ -225,8 +225,8 @@ Streaming:
 
 - Root: `padding 2×1`, fondo `#09090B`; header, transcript, Models y statusline suman padding
   horizontal `2` para alinear `❯` (columna 5) con el interior del composer.
-- Header: pills ` flm ` (fondo sangre) y ` CHAT ` / ` MENU ` / ` MODELS ` (`select_bg`); divider
-  hairline.
+- Header: marca `⢿ flm` (dot braille Blood + wordmark bone bold), breadcrumb `›` en
+  `border_focus` y pill ` CHAT ` / ` MENU ` / ` MODELS ` (`select_bg`); divider hairline.
 - Chat: transcript `justify: .End`, composer redondeado con padding `1×1` y borde que pulsa
   (`#5A1520` ↔ `#52525B`) mientras `busy`; statusline con pill del modelo, cwd bold, `write`/
   `shell` `ON` en ámbar y spinner/`● ready` a la derecha. Se inserta un spacer entre todos los

@@ -1939,8 +1939,9 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
     v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: c.base, padding: .xy(2, 1) }) { mut v =>
         v.row_keyed("header", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(2, 0), align: .Center }) { mut v =>
             v.rich { v =>
-                v.span(" flm ", tui.Style { foreground: c.text, background: c.blood, bold: true })
-                v.span(" ", tui.Style { foreground: c.overlay })
+                v.span("⢿ ", tui.Style { foreground: c.blood, bold: true })
+                v.span("flm", tui.Style { foreground: c.text, bold: true })
+                v.span("  › ", tui.Style { foreground: c.border_focus })
                 v.span(" ${screen_badge} ", tui.Style { foreground: c.text, background: c.select_bg, bold: true })
             }
         }

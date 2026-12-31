@@ -32,8 +32,8 @@ cp flm ~/.local/bin/flm
 
 ## Reglas de estilo del proyecto
 
-- **TUI**: sin etiquetas `you`/`me` en el transcript; el header muestra `flm` y la pantalla;
-  estética minimalista + acento Blood `#DC1F3A`.
+- **TUI**: sin etiquetas `you`/`me` en el transcript; el header muestra la marca `⢿ flm` y la
+  pantalla; estética minimalista + acento Blood `#DC1F3A`.
 - **Sin comentarios** en código salvo necesidad real o atribución/licencia.
 - **Tool policy**: `write_file` y `run_command` OFF por defecto.
 - **Efectos**: el worker en `fork` no puede tocar servicios no-shareable (`std.sys.Env`); usar

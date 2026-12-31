@@ -44,6 +44,8 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Changed
 
+- **Marca del header**: `⢿ flm` (dot braille en Blood + wordmark bone bold) con breadcrumb `›` y
+  pill suave ` CHAT `; reemplaza el bloque rojo sólido y armoniza con el lockup braille.
 - **Header sin ruta duplicada**: se quitó el badge superior derecho `via <routed>` (junto con
   `TuiState.routed`); el modelo queda en la statusline y la ruta del turno en el footer `◷`.
 - **Documentación genérica**: requisitos de build (Blood, Clang 16+ y `lld` en `PATH`) sin rutas

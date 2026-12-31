@@ -133,6 +133,8 @@ test "tui draws welcome card, header and transcript headlessly" {
     assert !app.contains("FreeLLMAPI")
     assert app.contains("ready")
     assert app.contains("MENU")
+    assert app.contains("⢿")
+    assert app.contains("›")
     state.screen = Screen.Chat
     state.transcript.push(TranscriptEntry { role: "assistant", text: "respuesta de prueba" })
     app.draw { mut v => draw(mut state, mut v) }
