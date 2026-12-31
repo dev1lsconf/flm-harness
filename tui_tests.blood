@@ -155,8 +155,8 @@ test "tui draws welcome card, header and transcript headlessly" {
     let app = tui.TestApp.new<TuiMsg>(80u16, 24u16)
     let state = initial_state("auto", "~/flm-harness")
     app.draw { mut v => draw(mut state, mut v) }
-    assert app.contains("flm-harness")
-    assert !app.contains("FreeLLMAPI")
+    assert app.contains("FLM")
+    assert app.contains("Fast")
     assert app.contains("ready")
     assert app.contains("MENU")
     assert app.contains("⢿")
@@ -174,15 +174,89 @@ test "tui home renders braille lockup in big and compact layouts" {
     let state = initial_state("auto", "~/flm-harness")
     let big = tui.TestApp.new<TuiMsg>(110u16, 40u16)
     big.draw { mut v => draw(mut state, mut v) }
-    assert big.contains("flm-harness")
+    assert big.contains("FLM")
     assert big.contains("⣿")
     assert big.contains("abrir chat")
     assert big.contains("permitir shell")
     let small = tui.TestApp.new<TuiMsg>(80u16, 24u16)
     small.draw { mut v => draw(mut state, mut v) }
-    assert small.contains("flm-harness")
+    assert small.contains("Fast")
     assert small.contains("MENU")
     assert small.contains("catálogo de modelos")
+}
+
+test "diff builder reports add/remove counts and context" {
+    let (diff, added, removed) = build_diff("a\nold\nc\n", "a\nnew\nc\n")
+    assert added == 1u64
+    assert removed == 1u64
+    assert diff.contains("-old")
+    assert diff.contains("+new")
+    assert diff.contains(" a")
+    assert diff.contains(" c")
+    let (all_new, a2, r2) = build_diff("", "x\ny\n")
+    assert a2 == 2u64
+    assert r2 == 0u64
+    assert all_new.contains("+x")
+    let (same, a3, r3) = build_diff("same\n", "same\n")
+    assert a3 == 0u64
+    assert r3 == 0u64
+    assert same.contains("sin cambios")
+}
+
+test "tui file panel and approval flow" {
+    let state = initial_state("auto")
+    state.screen = Screen.Chat
+    let jobs = std.sync.Channel.new<Job>(8u64)
+    let sink = jobs.sink()
+    update(mut state, TuiMsg.ToolApproval { path: "src/app.ts", diff: "-old\n+new\n", added: 1u64, removed: 1u64 })
+    assert state.approval_active
+    assert state.panel_open
+    let ev_y = terminal.Event.Key { code: 'y', mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_y, sink)
+    assert !state.approval_active
+    match jobs.try_recv() {
+        .Ok(job) => {
+            assert job.kind == JobKind.ToolDecision
+            assert job.decision == 1u8
+        }
+        .Err(_) => assert false,
+    }
+    update(mut state, TuiMsg.ToolFinished { detail: "wrote 8 bytes to src/app.ts" })
+    update(mut state, TuiMsg.FilePreview {
+        path: "src/app.ts"
+        content: "old\nnew"
+        diff: "-old\n+new\n"
+        added: 1u64
+        removed: 1u64
+        new_file: false
+    })
+    assert state.files.len() == 1u64
+    assert state.panel_open
+    let lines = build_display(state, 100u64)
+    let saw_diff = false
+    for l in lines {
+        for sp in l.spans {
+            if sp.kind == "diff_add" && sp.text.contains("+new") {
+                saw_diff = true
+            }
+        }
+    }
+    assert saw_diff
+    let app = tui.TestApp.new<TuiMsg>(120u16, 40u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("src/app.ts")
+    assert app.contains("DIFF")
+    update(mut state, TuiMsg.ToolApproval { path: "src/b.ts", diff: "+x\n", added: 1u64, removed: 0u64 })
+    let ev_a = terminal.Event.Key { code: 'a', mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_a, sink)
+    assert state.approval_auto
+    assert !state.approval_active
+    match jobs.try_recv() {
+        .Ok(job) => assert job.decision == 3u8,
+        .Err(_) => assert false,
+    }
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
 }
 
 test "tui home menu uses j/k, space, enter and esc like gentle-ai" {

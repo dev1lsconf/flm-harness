@@ -8,6 +8,22 @@ pub const COMPACT_W: u64 = 46
 pub const COMPACT_H: u64 = 6
 
 pub const BASE_RGB: u32 = 0x09090B
+pub const LOOK_BRAILLE: u8 = 0
+pub const LOOK_BLOCKS: u8 = 1
+pub const LOOK_DOTS: u8 = 2
+pub const LOOK_ASCII: u8 = 3
+
+const QUAD_TABLE: [u32; 16] = [
+    0x20u32, 0x2598u32, 0x259Du32, 0x2580u32,
+    0x2596u32, 0x258Cu32, 0x259Eu32, 0x259Bu32,
+    0x2597u32, 0x259Au32, 0x2590u32, 0x259Cu32,
+    0x2584u32, 0x2599u32, 0x259Fu32, 0x2588u32,
+]
+
+const ASCII_RAMP: [u32; 9] = [
+    0x20u32, 0x2Eu32, 0x3Au32, 0x3Bu32, 0x2Bu32,
+    0x3Du32, 0x78u32, 0x58u32, 0x23u32,
+]
 pub const DROP_DEEP: u32 = 0x2A070E
 pub const DROP_DIM: u32 = 0x8F1024
 pub const WAVE_DARK: u32 = 0x7A1522
@@ -62,6 +78,51 @@ const WORD_STROKE: f64 = 3.8
 
 pub fn dot_bit(sx: u64, sy: u64) -> u32 {
     DOT_BITS[sy * 2u64 + sx]
+}
+
+pub fn glyph_for_pattern(pat: u32, look: u8) -> u32 {
+    if pat == 0u32 {
+        return 0x20u32
+    }
+    if look == LOOK_BRAILLE {
+        return 0x2800u32 + pat
+    }
+    let count: u32 = 0u32
+    for sy in 0..4u64 {
+        for sx in 0..2u64 {
+            if (pat & dot_bit(sx, sy)) != 0u32 {
+                count += 1u32
+            }
+        }
+    }
+    if look == LOOK_BLOCKS {
+        let tl: bool = (pat & 0x03u32) != 0u32
+        let tr: bool = (pat & 0x18u32) != 0u32
+        let bl: bool = (pat & 0x44u32) != 0u32
+        let br: bool = (pat & 0xA0u32) != 0u32
+        let idx: u32 = (if tl { 1u32 } else { 0u32 })
+            | (if tr { 2u32 } else { 0u32 })
+            | (if bl { 4u32 } else { 0u32 })
+            | (if br { 8u32 } else { 0u32 })
+        return QUAD_TABLE[idx.to_u64()]
+    }
+    if look == LOOK_DOTS {
+        if count <= 2u32 { return 0x00B7u32 }
+        if count <= 4u32 { return 0x2022u32 }
+        return 0x25CFu32
+    }
+    ASCII_RAMP[count.to_u64()]
+}
+
+pub fn tint_rgb(rgb: u32, mono: bool) -> u32 {
+    if !mono {
+        return rgb
+    }
+    let r: f64 = ((rgb >> 16u32) & 0xFFu32).to_f64()
+    let g: f64 = ((rgb >> 8u32) & 0xFFu32).to_f64()
+    let b: f64 = (rgb & 0xFFu32).to_f64()
+    let lum: f64 = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+    mix_rgb(BASE_RGB, 0xFAFAFAu32, std.f64.sqrt(std.f64.clamp(lum, 0.0, 1.0)))
 }
 
 pub fn bayer_threshold(x: u64, y: u64) -> f64 {

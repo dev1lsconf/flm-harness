@@ -61,6 +61,7 @@ test "intro timeline stays within bounds" {
     assert REVEAL_END <= TOTAL_FRAMES
     assert WAVE_START < TAGLINE_FRAME
     assert GLOSS_START < GLOSS_END && GLOSS_END <= TOTAL_FRAMES
+    assert GLOSS2_START < GLOSS2_END && GLOSS2_END <= TOTAL_FRAMES
     assert PULSE_FRAME < HINT_FRAME
     assert TAGLINE_FRAME < HINT_FRAME
     assert HINT_FRAME < OUTRO_START
@@ -68,3 +69,15 @@ test "intro timeline stays within bounds" {
     assert LARGE_W > LOGO_W && LARGE_H > LOGO_H
     assert COMPACT_W < LOGO_W && COMPACT_H < LOGO_H
 }
+
+test "ascii look modes and mono tint" {
+    assert glyph_for_pattern(0x00BFu32, LOOK_BRAILLE) == 0x28BFu32
+    assert glyph_for_pattern(0x0001u32, LOOK_BLOCKS) == 0x2598u32
+    assert glyph_for_pattern(0x0001u32, LOOK_DOTS) == 0x00B7u32
+    assert glyph_for_pattern(0x0001u32, LOOK_ASCII) == 0x002Eu32
+    assert glyph_for_pattern(0u32, LOOK_ASCII) == 0x20u32
+    assert tint_rgb(0xDC1F3Au32, false) == 0xDC1F3Au32
+    let mono = tint_rgb(0xDC1F3Au32, true)
+    assert mono != 0xDC1F3Au32
+}
+

@@ -7,7 +7,7 @@ priv fn out(text: str) needs { std.sys.Stdio } fails { FlmError } {
 }
 
 priv fn usage() needs { std.sys.Stdio } fails { FlmError } {
-    out("flm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui                             alias de la TUI\n  models                          list models from freellmapi\n  chat [--model M] [--stream] <text>   chat completion via freellmapi\n  agent [--model M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop via freellmapi\n")?
+    out("FLM — Fast · Lean · Minimal\n\nflm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui                             alias de la TUI\n  models                          lista modelos del router configurado\n  chat [--model M] [--stream] <text>   chat completion vía router OpenAI-compatible\n  agent [--model M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop vía router OpenAI-compatible\n")?
 }
 
 fn cmd_models() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } fails { FlmError } {
@@ -151,7 +151,7 @@ pub fn main() -> u8 {
         http.DnsLookup,
         tls.Unaudited,
         http.tls.Live,
-        http.Client.Reactor(http.ClientReactorConfig.default().with_allow_private_ips(true)),
+        http.Client.Reactor(http.ClientReactorConfig.default().with_allow_private_ips(true).with_allow_http(true)),
         http.Client.Retry(http.RetryConfig.backoff(http.BackoffOptions {
             attempts: 4u64
             base_ms: 250u64

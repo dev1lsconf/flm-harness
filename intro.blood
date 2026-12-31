@@ -1,17 +1,19 @@
 namespace flm_harness
 
-pub const TOTAL_FRAMES: u64 = 78
-pub const DROP_FRAMES: u64 = 10
-pub const IMPACT_FRAME: u64 = 10
-pub const REVEAL_START: u64 = 10
-pub const REVEAL_END: u64 = 44
-pub const WAVE_START: u64 = 22
-pub const GLOSS_START: u64 = 32
-pub const GLOSS_END: u64 = 50
-pub const PULSE_FRAME: u64 = 46
-pub const TAGLINE_FRAME: u64 = 46
-pub const HINT_FRAME: u64 = 52
-pub const OUTRO_START: u64 = 68
+pub const TOTAL_FRAMES: u64 = 90
+pub const DROP_FRAMES: u64 = 12
+pub const IMPACT_FRAME: u64 = 12
+pub const REVEAL_START: u64 = 12
+pub const REVEAL_END: u64 = 48
+pub const WAVE_START: u64 = 26
+pub const GLOSS_START: u64 = 36
+pub const GLOSS_END: u64 = 54
+pub const GLOSS2_START: u64 = 48
+pub const GLOSS2_END: u64 = 66
+pub const PULSE_FRAME: u64 = 48
+pub const TAGLINE_FRAME: u64 = 50
+pub const HINT_FRAME: u64 = 58
+pub const OUTRO_START: u64 = 78
 pub const FRAME_NS: u64 = 33_000_000
 
 const TAGLINE_COLOR: u32 = 0xA1A1AA
@@ -20,8 +22,9 @@ const DROP_RGB: u32 = 0xFFE4E7
 const TRAIL_RGB: u32 = 0xB5122C
 const RING_BRIGHT: u32 = 0xFFB3BC
 const RING_DARK: u32 = 0x5E0A17
-const DROP_GLYPH: u32 = 0x28BF
-const DOT_GLYPH: u32 = 0x2804
+const SPARK_HEAD: u32 = 0xFFE4E7
+const DROP_PAT: u32 = 0x00BF
+const DOT_PAT: u32 = 0x0004
 
 priv fn text_cols(s: str) -> u64 {
     let n: u64 = 0u64
@@ -54,6 +57,26 @@ priv fn env_flag(name: str) -> bool needs { std.sys.Env } {
     }
 }
 
+priv fn env_lower(name: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => std.text.ascii_lower_str(v.trim()),
+        .None => ""
+    }
+}
+
+priv fn parse_look() -> u8 needs { std.sys.Env } {
+    let l = env_lower("FLM_INTRO_LOOK")
+    if l == "blocks" {
+        LOOK_BLOCKS
+    } else if l == "dots" {
+        LOOK_DOTS
+    } else if l == "ascii" {
+        LOOK_ASCII
+    } else {
+        LOOK_BRAILLE
+    }
+}
+
 priv fn ease_out_cubic(t: f64) -> f64 {
     let tt: f64 = std.f64.clamp(t, 0.0, 1.0)
     let inv: f64 = 1.0 - tt
@@ -69,51 +92,126 @@ priv fn outro_mix(frame: u64) -> f64 {
     }
 }
 
-priv fn paint_prelude(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, lock_h: u64, frame: u64, outro: f64) {
+priv fn gloss_at(col: u64, row: u64, frame: u64, start: u64, end: u64, lock_w: u64, slope: f64, gain: f64) -> f64 {
+    if frame < start || frame > end {
+        return 0.0
+    }
+    let tt: f64 = (frame - start).to_f64() / (end - start).to_f64()
+    let gp: f64 = std.f64.smoothstep(0.0, 1.0, tt) * (lock_w + 8u64).to_f64() - 4.0
+    let pos: f64 = col.to_f64() + (row.to_f64() - 3.5) * slope
+    let dist: f64 = std.f64.abs(pos - gp)
+    std.f64.exp(0.0 - dist * dist / 5.0) * gain
+}
+
+priv fn paint_background(mut g: terminal.Grid, cols: u64, rows: u64, frame: u64, look: u8, mono: bool, outro: f64) {
+    let bg_fade: f64 = if frame < 18u64 { frame.to_f64() / 18.0 } else { 1.0 }
+    if bg_fade <= 0.0 || outro >= 1.0 {
+        return
+    }
+    let glyph: u32 = glyph_for_pattern(DOT_PAT, look)
+    for i in 0..18u64 {
+        let x: u64 = (hash01(i * 3u64 + 1u64, 7u64) * cols.to_f64()).to_u64()
+        let speed: f64 = 0.18 + 0.34 * hash01(i * 5u64 + 2u64, 9u64)
+        let y0: f64 = std.f64.rem_euclid(hash01(i * 7u64 + 3u64, 11u64) * rows.to_f64() + frame.to_f64() * speed, rows.to_f64())
+        for k in 0..3u64 {
+            let yy: u64 = std.f64.rem_euclid(y0 - k.to_f64(), rows.to_f64()).to_u64()
+            let fade: f64 = (0.62 - 0.17 * k.to_f64()) * bg_fade
+            let base: u32 = mix_rgb(BASE_RGB, 0x5A1520u32, fade)
+            let color: u32 = tint_rgb(mix_rgb(base, BASE_RGB, outro), mono)
+            paint_cell(mut g, x, yy, glyph, color, BASE_RGB)
+        }
+    }
+}
+
+priv fn paint_motes(mut g: terminal.Grid, cols: u64, rows: u64, frame: u64, look: u8, mono: bool, outro: f64) {
+    let fade: f64 = if frame > 18u64 {
+        std.f64.clamp((frame - 18u64).to_f64() / 20.0, 0.0, 1.0)
+    } else {
+        0.0
+    }
+    if fade <= 0.0 || outro >= 1.0 {
+        return
+    }
+    let glyph: u32 = glyph_for_pattern(DOT_PAT, look)
+    for i in 0..16u64 {
+        let x: u64 = (hash01(i * 5u64 + 61u64, 71u64) * cols.to_f64()).to_u64()
+        let speed: f64 = 0.10 + 0.22 * hash01(i * 3u64 + 73u64, 79u64)
+        let y0: f64 = std.f64.rem_euclid(hash01(i * 7u64 + 83u64, 89u64) * rows.to_f64() - frame.to_f64() * speed, rows.to_f64())
+        let tw: f64 = 0.5 + 0.5 * std.f64.sin(frame.to_f64() * 0.14 + i.to_f64() * 1.7)
+        let base: u32 = mix_rgb(BASE_RGB, mix_rgb(0x5A1520u32, 0xC21832u32, tw), (0.25 + 0.40 * tw) * fade)
+        let color: u32 = tint_rgb(mix_rgb(base, BASE_RGB, outro), mono)
+        paint_cell(mut g, x, y0.to_u64(), glyph, color, BASE_RGB)
+    }
+}
+
+priv fn paint_prelude(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, lock_h: u64, cols: u64, rows: u64, frame: u64, look: u8, mono: bool, outro: f64) {
     let impact_col: u64 = ox + lock_w / 2u64
     let impact_row: u64 = oy + lock_h / 2u64
     if frame <= IMPACT_FRAME {
         let t: f64 = std.f64.clamp(frame.to_f64() / DROP_FRAMES.to_f64(), 0.0, 1.0)
         let fall: f64 = t * t
         let y: u64 = (impact_row.to_f64() * fall).to_u64()
-        let fades: [f64; 4] = [0.0, 0.55, 0.32, 0.16]
-        for k in 1..=3u64 {
+        let trail_glyph: u32 = glyph_for_pattern(DOT_PAT, look)
+        let head_glyph: u32 = glyph_for_pattern(DROP_PAT, look)
+        let fades: [f64; 5] = [0.0, 0.60, 0.38, 0.20, 0.10]
+        for k in 1..=4u64 {
             if y >= k {
                 let fade: f64 = fades[k]
-                let trail_rgb: u32 = mix_rgb(mix_rgb(BASE_RGB, TRAIL_RGB, fade), BASE_RGB, outro)
-                paint_cell(mut g, impact_col, y - k, DOT_GLYPH, trail_rgb, BASE_RGB)
+                let trail_rgb: u32 = tint_rgb(mix_rgb(mix_rgb(BASE_RGB, TRAIL_RGB, fade), BASE_RGB, outro), mono)
+                paint_cell(mut g, impact_col, y - k, trail_glyph, trail_rgb, BASE_RGB)
             }
         }
-        let head_rgb: u32 = mix_rgb(DROP_RGB, BASE_RGB, outro)
-        paint_cell(mut g, impact_col, y, DROP_GLYPH, head_rgb, BASE_RGB)
+        let head_rgb: u32 = tint_rgb(mix_rgb(DROP_RGB, BASE_RGB, outro), mono)
+        paint_cell(mut g, impact_col, y, head_glyph, head_rgb, BASE_RGB)
         return
     }
-    let ring_end: u64 = IMPACT_FRAME + 14u64
+    let ring_end: u64 = IMPACT_FRAME + 16u64
     if frame <= ring_end {
         let t: f64 = (frame - IMPACT_FRAME).to_f64() / (ring_end - IMPACT_FRAME).to_f64()
         let radius: f64 = ease_out_cubic(t) * (std.f64.sqrt((lock_w.to_f64() / 2.0) * (lock_w.to_f64() / 2.0) + lock_h.to_f64() * lock_h.to_f64()) + 2.0)
-        let x0: u64 = if ox > 4u64 { ox - 4u64 } else { 0u64 }
-        let x1: u64 = ox + lock_w + 5u64
+        let x0: u64 = if ox > 5u64 { ox - 5u64 } else { 0u64 }
+        let x1: u64 = ox + lock_w + 6u64
         let y0: u64 = if oy > 2u64 { oy - 2u64 } else { 0u64 }
         let y1: u64 = oy + lock_h + 3u64
         let ring_rgb: u32 = mix_rgb(mix_rgb(RING_BRIGHT, RING_DARK, t), BASE_RGB, outro)
+        let ring_color: u32 = tint_rgb(ring_rgb, mono)
+        let glyph: u32 = glyph_for_pattern(DOT_PAT, look)
         for row in y0..y1 {
             for col in x0..x1 {
                 let dx: f64 = col.to_f64() - impact_col.to_f64()
                 let dy: f64 = (row.to_f64() - impact_row.to_f64()) * 2.0
                 let dist: f64 = std.f64.sqrt(dx * dx + dy * dy)
-                if std.f64.abs(dist - radius) < 0.85 && hash01(col + frame * 7u64, row + frame * 3u64) < 0.7 {
-                    paint_cell(mut g, col, row, DOT_GLYPH, ring_rgb, BASE_RGB)
+                if std.f64.abs(dist - radius) < 0.9 && hash01(col + frame * 7u64, row + frame * 3u64) < 0.72 {
+                    paint_cell(mut g, col, row, glyph, ring_color, BASE_RGB)
                 }
+            }
+        }
+    }
+    let spark_age: u64 = if frame > IMPACT_FRAME { frame - IMPACT_FRAME } else { 0u64 }
+    if spark_age > 0u64 && spark_age <= 28u64 {
+        let life: f64 = 1.0 - spark_age.to_f64() / 28.0
+        let glyph: u32 = glyph_for_pattern(DOT_PAT, look)
+        for i in 0..28u64 {
+            let ang: f64 = hash01(i * 3u64 + 31u64, 41u64) * std.f64.TAU
+            let speed: f64 = 0.35 + 1.45 * hash01(i * 5u64 + 37u64, 43u64)
+            let dx: f64 = std.f64.cos(ang) * speed * spark_age.to_f64()
+            let dy: f64 = std.f64.sin(ang) * speed * spark_age.to_f64() * 0.5
+            let xx: f64 = impact_col.to_f64() + dx
+            let yy: f64 = impact_row.to_f64() + dy
+            if xx >= 0.0 && xx < cols.to_f64() && yy >= 0.0 && yy < rows.to_f64() {
+                let spark_rgb: u32 = mix_rgb(RING_BRIGHT, SPARK_HEAD, hash01(i + 91u64, 97u64) * 0.6)
+                let color: u32 = tint_rgb(mix_rgb(spark_rgb, BASE_RGB, 1.0 - life * life), mono)
+                paint_cell(mut g, xx.to_u64(), yy.to_u64(), glyph, color, BASE_RGB)
             }
         }
     }
 }
 
-priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cell: LogoCell, frame: u64, outro: f64) {
+priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cell: LogoCell, frame: u64, look: u8, mono: bool, outro: f64) {
     if cell.cp == 0u32 {
         return
     }
+    let pat: u32 = cell.cp - 0x2800u32
     let rank: f64 = ease_out_cubic(cell.rank.to_f64() / 1000.0)
     let t_lock: f64 = REVEAL_START.to_f64() + rank * (REVEAL_END - REVEAL_START).to_f64()
     let ff: f64 = frame.to_f64()
@@ -122,16 +220,17 @@ priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cel
             let denom: f64 = if t_lock > REVEAL_START.to_f64() { t_lock - REVEAL_START.to_f64() } else { 1.0 }
             let p: f64 = std.f64.clamp((ff - REVEAL_START.to_f64()) / denom, 0.0, 1.0)
             let density: f64 = 0.08 + 0.44 * p
-            let pat: u32 = noise_pattern(cell.col, cell.row, frame, density)
-            let color: u32 = mix_rgb(mix_rgb(DROP_DEEP, DROP_DIM, p), BASE_RGB, outro)
-            paint_cell(mut g, ox + cell.col, oy + cell.row, 0x2800u32 + pat, color, BASE_RGB)
+            let npat: u32 = noise_pattern(cell.col, cell.row, frame, density)
+            let glyph: u32 = glyph_for_pattern(npat, look)
+            let color: u32 = tint_rgb(mix_rgb(mix_rgb(DROP_DEEP, DROP_DIM, p), BASE_RGB, outro), mono)
+            paint_cell(mut g, ox + cell.col, oy + cell.row, glyph, color, BASE_RGB)
         }
         return
     }
     let color: u32 = cell.fg
     let c1: u32 = if cell.kind == 1u8 && frame > PULSE_FRAME {
         let pulse: f64 = 0.5 + 0.5 * std.f64.sin((frame - PULSE_FRAME).to_f64() * 0.15)
-        mix_rgb(color, 0xFFFFFFu32, 0.05 + 0.10 * pulse)
+        mix_rgb(color, 0xFFFFFFu32, 0.12 + 0.18 * pulse)
     } else {
         color
     }
@@ -141,17 +240,30 @@ priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cel
     } else {
         c1
     }
-    let c3: u32 = if frame >= GLOSS_START && frame <= GLOSS_END {
-        let tt: f64 = (frame - GLOSS_START).to_f64() / (GLOSS_END - GLOSS_START).to_f64()
-        let gp: f64 = std.f64.smoothstep(0.0, 1.0, tt) * (lock_w + 8u64).to_f64() - 4.0
-        let pos: f64 = cell.col.to_f64() + (cell.row.to_f64() - 3.5) * 0.55
-        let dist: f64 = std.f64.abs(pos - gp)
-        let gloss: f64 = std.f64.exp(0.0 - dist * dist / 5.0) * 0.72
-        mix_rgb(c2, 0xFFFFFFu32, gloss)
-    } else {
-        c2
+    let g1: f64 = gloss_at(cell.col, cell.row, frame, GLOSS_START, GLOSS_END, lock_w, 0.55, 0.72)
+    let g2: f64 = gloss_at(cell.col, cell.row, frame, GLOSS2_START, GLOSS2_END, lock_w, -0.35, 0.48)
+    let gloss: f64 = std.f64.clamp(g1 + g2, 0.0, 0.90)
+    let c3: u32 = if gloss > 0.0 { mix_rgb(c2, 0xFFFFFFu32, gloss) } else { c2 }
+    let final_rgb: u32 = tint_rgb(mix_rgb(c3, BASE_RGB, outro), mono)
+    let glyph: u32 = glyph_for_pattern(pat, look)
+    paint_cell(mut g, ox + cell.col, oy + cell.row, glyph, final_rgb, BASE_RGB)
+}
+
+priv fn paint_staggered(mut g: terminal.Grid, x0: u64, y: u64, text: str, frame: u64, start: u64, from_rgb: u32, to_rgb: u32, mono: bool, outro: f64) {
+    let i: u64 = 0u64
+    let ci: u64 = 0u64
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let cf: f64 = start.to_f64() + ci.to_f64() * 0.25
+        if frame.to_f64() >= cf {
+            let f: f64 = std.f64.clamp((frame.to_f64() - cf) / 4.0, 0.0, 1.0)
+            let rgb: u32 = tint_rgb(mix_rgb(mix_rgb(from_rgb, to_rgb, f), BASE_RGB, outro), mono)
+            let cp: u32 = d.c
+            paint_cell(mut g, x0 + ci, y, cp, rgb, BASE_RGB)
+        }
+        i += d.len
+        ci += 1u64
     }
-    paint_cell(mut g, ox + cell.col, oy + cell.row, cell.cp, mix_rgb(c3, BASE_RGB, outro), BASE_RGB)
 }
 
 pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
@@ -188,7 +300,9 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
     let ox: u64 = (cols - art.w) / 2u64
     let oy: u64 = if rows > art.h + 5u64 { (rows - art.h - 5u64) / 2u64 } else { 0u64 }
     let scr = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, cols.to_u16(), rows.to_u16())
-    let tagline = "flm-harness 0.1.0  ·  Agents · Blood"
+    let look: u8 = parse_look()
+    let mono: bool = env_lower("FLM_INTRO_THEME") == "mono"
+    let tagline = "FLM 0.1.0  ·  Fast · Lean · Minimal"
     let hint = "any key to skip"
     let rev: u64 = 0u64
     let buf: [u8; 256] = [0; 256]
@@ -202,10 +316,12 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
                 paint_cell(mut scr.grid, col, y, 0x20u32, BASE_RGB, BASE_RGB)
             }
         }
-        paint_prelude(mut scr.grid, ox, oy, art.w, art.h, frame, outro)
+        paint_background(mut scr.grid, cols, rows, frame, look, mono, outro)
+        paint_motes(mut scr.grid, cols, rows, frame, look, mono, outro)
+        paint_prelude(mut scr.grid, ox, oy, art.w, art.h, cols, rows, frame, look, mono, outro)
         for i in 0..art.cells.len() {
             let cell = art.cells[i]
-            paint_logo_cell(mut scr.grid, ox, oy, art.w, cell, frame, outro)
+            paint_logo_cell(mut scr.grid, ox, oy, art.w, cell, frame, look, mono, outro)
         }
         let wave_fade: f64 = if frame > WAVE_START {
             std.f64.clamp((frame - WAVE_START).to_f64() / 14.0, 0.0, 1.0)
@@ -214,33 +330,25 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
         }
         let rule_y: u64 = oy + art.h + 1u64
         if wave_fade > 0.0 && rule_y < rows {
-            let wave_rgb: u32 = mix_rgb(mix_rgb(BASE_RGB, WAVE_DARK, wave_fade), BASE_RGB, outro)
+            let wave_rgb: u32 = tint_rgb(mix_rgb(mix_rgb(BASE_RGB, WAVE_DARK, wave_fade), BASE_RGB, outro), mono)
             for cx in 0..art.w {
                 let pat: u32 = wave_glyph(cx, frame)
                 if pat != 0u32 {
-                    paint_cell(mut scr.grid, ox + cx, rule_y, 0x2800u32 + pat, wave_rgb, BASE_RGB)
+                    paint_cell(mut scr.grid, ox + cx, rule_y, glyph_for_pattern(pat, look), wave_rgb, BASE_RGB)
                 }
             }
         }
         if frame >= TAGLINE_FRAME {
-            let f: f64 = std.f64.clamp((frame - TAGLINE_FRAME).to_f64() / 8.0, 0.0, 1.0)
-            let tag_rgb: u32 = mix_rgb(mix_rgb(0x3F3F46u32, TAGLINE_COLOR, f), BASE_RGB, outro)
             let tw: u64 = text_cols(tagline)
             let ty: u64 = oy + art.h + 3u64
             if cols >= tw && ty < rows {
                 let tx: u64 = (cols - tw) / 2u64
-                let _ = terminal.put_str(
-                    mut scr.grid,
-                    tx,
-                    ty,
-                    tagline,
-                    terminal.style_fg_bg(terminal.hex_color(tag_rgb), terminal.hex_color(BASE_RGB)),
-                )
+                paint_staggered(mut scr.grid, tx, ty, tagline, frame, TAGLINE_FRAME, 0x3F3F46u32, TAGLINE_COLOR, mono, outro)
             }
         }
         if frame >= HINT_FRAME {
             let f: f64 = std.f64.clamp((frame - HINT_FRAME).to_f64() / 8.0, 0.0, 1.0)
-            let hint_rgb: u32 = mix_rgb(mix_rgb(0x27272Au32, HINT_COLOR, f), BASE_RGB, outro)
+            let hint_rgb: u32 = tint_rgb(mix_rgb(mix_rgb(0x27272Au32, HINT_COLOR, f), BASE_RGB, outro), mono)
             let hw: u64 = text_cols(hint)
             let hy: u64 = oy + art.h + 5u64
             if cols >= hw && hy < rows {
