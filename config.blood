@@ -1,0 +1,66 @@
+namespace flm_harness
+
+@derive(std.Json, Eq, Show)
+pub struct Config {
+    provider: str
+    name: str
+    baseURL: str
+    modelsAPI: str
+    envVar: str
+    defaultModel: str
+}
+
+@derive(std.Eq, Show)
+pub enum FlmError {
+    Io { detail: str }
+    MalformedConfig { at: u64 }
+    JsonConfig { at: u64, expected: str }
+    MissingKey { detail: str }
+    BadHeader { detail: str }
+    Http { detail: str }
+}
+
+pub fn parse_config(text: str) -> Config fails { std.json.Bad } {
+    std.json.decode<Config>(text)?
+}
+
+pub fn config_path() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let explicit = std.sys.Env.var("FLM_CONFIG") ?? ""
+    if explicit.len() > 0 { return explicit }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.len() > 0 {
+        let shared = std.path.join(home, ".config/flm-harness/config.json")
+        if std.sys.Fs.exists(shared)? { return shared }
+    }
+    "config.json"
+}
+
+pub fn load_config() -> Config needs { std.sys.Env, std.sys.Fs } fails { FlmError } {
+    try {
+        let path = config_path()?
+        let text = std.sys.Fs.read_text(path)?
+        parse_config(text)?
+    } catch {
+        std.sys.IoError { path, .. } => fail FlmError.Io { detail: "config: $path" }
+        std.Malformed { at } => fail FlmError.MalformedConfig { at }
+        std.json.Bad { at, expected, .. } => fail FlmError.JsonConfig { at, expected }
+    }
+}
+
+pub fn load_api_key(cfg: Config) -> str needs { std.sys.Env, std.sys.Fs } fails { FlmError } {
+    try {
+        let from_env = (std.sys.Env.var(cfg.envVar) ?? "").trim()
+        if from_env.len() > 0 { return from_env }
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home.len() > 0 {
+            let path = std.path.join(home, ".config/flm-harness/api-key")
+            let from_file = std.sys.Fs.read_text(path)?.trim()
+            if from_file.len() > 0 { return from_file }
+        }
+        fail std.NotFound {}
+    } catch {
+        std.sys.IoError { path, .. } => fail FlmError.Io { detail: "api key: $path" }
+        std.Malformed { at } => fail FlmError.MalformedConfig { at }
+        std.NotFound { .. } => fail FlmError.MissingKey { detail: "set ${cfg.envVar} or ~/.config/flm-harness/api-key" }
+    }
+}

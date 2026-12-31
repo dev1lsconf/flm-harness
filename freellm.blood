@@ -1,0 +1,343 @@
+namespace flm_harness
+
+@derive(std.Json, Eq, Show)
+pub struct ModelInfo {
+    id: str
+    name: Option<str>
+    context_window: Option<u64>
+    supports_tools: Option<bool>
+    supports_vision: Option<bool>
+    execution_status: Option<str>
+    supported_parameters: Option<Vec<str>>
+}
+
+@derive(std.Json)
+pub struct ModelList {
+    data: Vec<ModelInfo>
+}
+
+pub fn model_has_tools(m: ModelInfo) -> bool {
+    if m.supports_tools is .Some(flag) {
+        if flag { return true }
+    }
+    match m.supported_parameters {
+        .Some(params) => params.contains("tools"),
+        .None => false,
+    }
+}
+
+pub fn fetch_models(cfg: Config, key: str) -> ModelList needs { http.Client } fails { FlmError } {
+    let with_auth = http.ClientRequest.get(cfg.modelsAPI).with_bearer(key) catch {
+        _ => fail FlmError.BadHeader { detail: "invalid Authorization header" }
+    }
+    let req = with_auth.with_timeout(http.ClientTimeout { total_ms: 20_000 }).with_max_response_bytes(8 * 1024 * 1024)
+    let resp = http.Client.execute(req) catch {
+        http.ClientError.Request { url, kind, .. } => fail FlmError.Http { detail: "request $url: ${std.text.show(kind)}" }
+        http.ClientError.Response { url, status, kind, .. } => fail FlmError.Http { detail: "response $status from $url: ${std.text.show(kind)}" }
+    }
+    if !resp.is_ok() {
+        let detail = std.text.from_utf8_slice(resp.body) ?? ""
+        fail FlmError.Http { detail: "status ${resp.status}: $detail" }
+    }
+    resp.json<ModelList>() catch {
+        http.ClientError.Request { url, kind, .. } => fail FlmError.Http { detail: "request $url: ${std.text.show(kind)}" }
+        http.ClientError.Response { url, status, kind, .. } => fail FlmError.Http { detail: "decode $status from $url: ${std.text.show(kind)}" }
+    }
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ToolCallFunction {
+    name: str
+    arguments: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ToolCall {
+    id: str
+    @std.Json(rename: "type")
+    kind: Option<str> = .None
+    function: ToolCallFunction
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ToolFunctionSpec {
+    name: str
+    description: str
+    @std.Json(raw)
+    parameters: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ToolSpec {
+    @std.Json(rename: "type")
+    kind: str
+    function: ToolFunctionSpec
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ChatMessage {
+    role: str
+    @std.Json(omit_empty: true)
+    content: Option<str> = .None
+    @std.Json(omit_empty: true)
+    tool_calls: Option<Vec<ToolCall>> = .None
+    @std.Json(omit_empty: true)
+    tool_call_id: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ChatRequest {
+    model: str
+    messages: Vec<ChatMessage>
+    @std.Json(omit_empty: true)
+    tools: Option<Vec<ToolSpec>> = .None
+    @std.Json(omit_empty: true)
+    tool_choice: Option<str> = .None
+    @std.Json(omit_empty: true)
+    stream: Option<bool> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct Usage {
+    prompt_tokens: Option<u64>
+    completion_tokens: Option<u64>
+    total_tokens: Option<u64>
+}
+
+@derive(std.Json)
+pub struct ResponseMessage {
+    role: Option<str>
+    content: Option<str>
+    tool_calls: Option<Vec<ToolCall>>
+}
+
+@derive(std.Json)
+pub struct Choice {
+    message: ResponseMessage
+    finish_reason: Option<str>
+}
+
+@derive(std.Json)
+pub struct ChatCompletion {
+    id: Option<str>
+    model: Option<str>
+    choices: Vec<Choice>
+    usage: Option<Usage>
+}
+
+pub struct ChatOutcome {
+    pub content: str
+    pub served_model: str
+    pub routed_via: str
+    pub request_id: str
+}
+
+pub struct CompletionOutcome {
+    pub content: str
+    pub tool_calls: Vec<ToolCall>
+    pub served_model: str
+    pub routed_via: str
+    pub request_id: str
+}
+
+@derive(std.Json)
+pub struct Delta {
+    role: Option<str>
+    content: Option<str>
+    tool_calls: Option<Vec<ToolCallDelta>>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ToolFunctionDelta {
+    name: Option<str>
+    arguments: Option<str>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ToolCallDelta {
+    index: Option<u64>
+    id: Option<str>
+    @std.Json(rename: "type")
+    kind: Option<str>
+    function: Option<ToolFunctionDelta>
+}
+
+@derive(std.Json)
+pub struct StreamChoice {
+    delta: Option<Delta>
+    finish_reason: Option<str>
+}
+
+@derive(std.Json)
+pub struct StreamChunk {
+    model: Option<str>
+    choices: Option<Vec<StreamChoice>>
+    usage: Option<Usage>
+}
+
+struct ToolAccum {
+    id: str
+    kind: Option<str>
+    name: str
+    arguments: str
+}
+
+pub fn stream_complete(cfg: Config, key: str, move model: str, move messages: Vec<ChatMessage>, move tools: Option<Vec<ToolSpec>>, move tool_choice: Option<str>, on_text: str -> ()) -> CompletionOutcome needs { http.Client } fails { FlmError } {
+    let body = ChatRequest { model, messages, tools, tool_choice, stream: .Some(true) }
+    let with_auth = http.ClientRequest.post("${cfg.baseURL}/chat/completions").with_bearer(key) catch {
+        _ => fail FlmError.BadHeader { detail: "invalid Authorization header" }
+    }
+    let req = with_auth
+        .with_json(body)
+        .with_timeout(http.ClientTimeout { connect_ms: 15_000, headers_ms: 60_000, total_ms: 0, idle_ms: 120_000 })
+        .with_max_response_bytes(64 * 1024 * 1024)
+    let opened = http.Client.open(req) catch {
+        http.ClientError.Request { url, kind, .. } => fail FlmError.Http { detail: "request $url: ${std.text.show(kind)}" }
+        http.ClientError.Response { url, status, kind, .. } => fail FlmError.Http { detail: "response $status from $url: ${std.text.show(kind)}" }
+    }
+    let ok = opened.is_ok()
+    let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.BodyHandle.close_quiet(move handle)
+    if !ok {
+        fail FlmError.Http { detail: "status $status" }
+    }
+    let routed = headers.get("x-routed-via") ?? ""
+    let req_id = headers.get("x-request-id") ?? ""
+    let parser = http.SseParser.new()
+    let content = ""
+    let served = ""
+    let partials: Vec<ToolAccum> = []
+    loop {
+        let chunk = http.Client.read_body(mut handle, 8192) catch {
+            http.ClientError.Request { url, kind, .. } => fail FlmError.Http { detail: "stream $url: ${std.text.show(kind)}" }
+            http.ClientError.Response { url, status: st, kind, .. } => fail FlmError.Http { detail: "stream $st $url: ${std.text.show(kind)}" }
+        }
+        let data = chunk.data
+        let at: u64 = 0
+        while at < data.len() {
+            let maybe = parser.step(data, mut at) catch {
+                http.BadReply { at: bad_at } => fail FlmError.Http { detail: "bad SSE at byte $bad_at" }
+            }
+            match maybe {
+                .Some(ev) => {
+                    if ev.data.len() > 0 && ev.data != "[DONE]" {
+                        let sc = std.json.decode<StreamChunk>(ev.data) ?? StreamChunk { model: .None, choices: .None, usage: .None }
+                        match sc.model {
+                            .Some(m2) => { if m2.len() > 0 { served = m2 } }
+                            .None => {}
+                        }
+                        match sc.choices {
+                            .Some(choices) => {
+                                for c in move choices {
+                                    match c.delta {
+                                        .Some(delta) => {
+                                            match delta.content {
+                                                .Some(text) => {
+                                                    if text.len() > 0 {
+                                                        on_text(text)
+                                                        content.push(text)
+                                                    }
+                                                }
+                                                .None => {}
+                                            }
+                                            match delta.tool_calls {
+                                                .Some(tcs) => {
+                                                    for d in move tcs {
+                                                        let idx: u64 = d.index ?? 0u64
+                                                        let need: u64 = idx + 1u64
+                                                        let have: u64 = partials.len()
+                                                        for _i in have..need {
+                                                            partials.push(ToolAccum { id: "", kind: .None, name: "", arguments: "" })
+                                                        }
+                                                        match d.id {
+                                                            .Some(idv) => { if idv.len() > 0 { partials[idx].id = idv } }
+                                                            .None => {}
+                                                        }
+                                                        match d.kind {
+                                                            .Some(kv) => { if kv.len() > 0 { partials[idx].kind = .Some(kv) } }
+                                                            .None => {}
+                                                        }
+                                                        match d.function {
+                                                            .Some(f) => {
+                                                                match f.name {
+                                                                    .Some(n) => { if n.len() > 0 { partials[idx].name.push(n) } }
+                                                                    .None => {}
+                                                                }
+                                                                match f.arguments {
+                                                                    .Some(a) => { if a.len() > 0 { partials[idx].arguments.push(a) } }
+                                                                    .None => {}
+                                                                }
+                                                            }
+                                                            .None => {}
+                                                        }
+                                                    }
+                                                }
+                                                .None => {}
+                                            }
+                                        }
+                                        .None => {}
+                                    }
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+        if chunk.done { break }
+    }
+    let calls: Vec<ToolCall> = []
+    for acc in move partials {
+        if acc.name.len() > 0 {
+            calls.push(ToolCall { id: acc.id, kind: acc.kind, function: ToolCallFunction { name: acc.name, arguments: acc.arguments } })
+        }
+    }
+    CompletionOutcome { content, tool_calls: calls, served_model: served, routed_via: routed, request_id: req_id }
+}
+
+pub fn chat_stream(cfg: Config, key: str, move model: str, move prompt: str, on_text: str -> ()) -> ChatOutcome needs { http.Client } fails { FlmError } {
+    let messages: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some(prompt), tool_calls: .None, tool_call_id: .None }]
+    let out = stream_complete(cfg, key, model, messages, .None, .None, on_text)?
+    ChatOutcome { content: out.content, served_model: out.served_model, routed_via: out.routed_via, request_id: out.request_id }
+}
+
+pub fn chat_once(cfg: Config, key: str, move model: str, move prompt: str) -> ChatOutcome needs { http.Client } fails { FlmError } {
+    let messages: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some(prompt), tool_calls: .None, tool_call_id: .None }]
+    let out = complete(cfg, key, model, messages, .None, .None)?
+    ChatOutcome { content: out.content, served_model: out.served_model, routed_via: out.routed_via, request_id: out.request_id }
+}
+
+pub fn complete(cfg: Config, key: str, move model: str, move messages: Vec<ChatMessage>, move tools: Option<Vec<ToolSpec>>, move tool_choice: Option<str>) -> CompletionOutcome needs { http.Client } fails { FlmError } {
+    let body = ChatRequest { model, messages, tools, tool_choice, stream: .None }
+    let with_auth = http.ClientRequest.post("${cfg.baseURL}/chat/completions").with_bearer(key) catch {
+        _ => fail FlmError.BadHeader { detail: "invalid Authorization header" }
+    }
+    let with_task = with_auth.with_header("X-FreeLLM-Task-Type", "auto") catch {
+        _ => fail FlmError.BadHeader { detail: "invalid task-type header" }
+    }
+    let req = with_task
+        .with_json(body)
+        .with_timeout(http.ClientTimeout { total_ms: 90_000 })
+        .with_max_response_bytes(8 * 1024 * 1024)
+    let resp = http.Client.execute(req) catch {
+        http.ClientError.Request { url, kind, .. } => fail FlmError.Http { detail: "request $url: ${std.text.show(kind)}" }
+        http.ClientError.Response { url, status, kind, .. } => fail FlmError.Http { detail: "response $status from $url: ${std.text.show(kind)}" }
+    }
+    if !resp.is_ok() {
+        let detail = std.text.from_utf8_slice(resp.body) ?? ""
+        fail FlmError.Http { detail: "status ${resp.status}: $detail" }
+    }
+    let routed = resp.header("x-routed-via") ?? ""
+    let req_id = resp.header("x-request-id") ?? ""
+    let parsed = resp.json<ChatCompletion>() catch {
+        http.ClientError.Request { url, kind, .. } => fail FlmError.Http { detail: "request $url: ${std.text.show(kind)}" }
+        http.ClientError.Response { url, status, kind, .. } => fail FlmError.Http { detail: "decode $status from $url: ${std.text.show(kind)}" }
+    }
+    let first = parsed.choices.get_cloned(0) ?? Choice { message: ResponseMessage { role: .None, content: .None, tool_calls: .None }, finish_reason: .None }
+    let content = first.message.content ?? ""
+    let calls = first.message.tool_calls ?? []
+    let served = parsed.model ?? ""
+    CompletionOutcome { content, tool_calls: calls, served_model: served, routed_via: routed, request_id: req_id }
+}

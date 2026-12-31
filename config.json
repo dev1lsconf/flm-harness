@@ -1,0 +1,8 @@
+{
+  "provider": "freellmapi",
+  "name": "FreeLLMAPI",
+  "baseURL": "https://freellmapi.ygg/v1",
+  "modelsAPI": "https://freellmapi.ygg/v1/models",
+  "envVar": "FREELLM_API_KEY",
+  "defaultModel": "auto"
+}

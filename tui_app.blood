@@ -1,0 +1,1104 @@
+namespace flm_harness
+
+pub struct TranscriptEntry {
+    pub role: str
+    pub text: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Screen {
+    Home
+    Chat
+    Models
+}
+
+@derive(Copy, Eq, Show)
+pub enum JobKind {
+    Chat
+    ListModels
+}
+
+pub struct ModelRow {
+    pub id: str
+    pub context_window: Option<u64>
+    pub tools: bool
+    pub ready: bool
+}
+
+pub struct Job {
+    pub kind: JobKind
+    pub model: str
+    pub prompt: str
+    pub policy: ToolPolicy
+}
+
+pub enum TuiMsg {
+    Redraw
+    Delta { text: str }
+    TurnDone { routed_via: str, served_model: str }
+    TurnError { detail: str }
+    ToolStarted { name: str, arguments: str }
+    ToolFinished { detail: str }
+    ModelsLoaded { rows: Vec<ModelRow> }
+    ModelsError { detail: str }
+}
+
+pub struct DisplayLine {
+    pub prefix: str
+    pub body: str
+    pub kind: str
+}
+
+pub struct TuiState {
+    pub model: str
+    pub cwd: str
+    pub transcript: Vec<TranscriptEntry>
+    pub input: tui.TextInputState
+    pub pending: str
+    pub busy: bool
+    pub status: str
+    pub routed: str
+    pub policy: ToolPolicy
+    pub scroll: u64
+    pub spin: u64
+    pub screen: Screen
+    pub menu_cursor: u64
+    pub models: Vec<ModelRow>
+    pub model_cursor: u64
+    pub models_loaded: bool
+    pub models_error: str
+    pub expand_tools: bool
+}
+
+pub fn initial_state(move model: str, cwd: str = "") -> TuiState {
+    TuiState {
+        model
+        cwd: cwd.clone()
+        transcript: []
+        input: tui.TextInputState.single_line()
+        pending: ""
+        busy: false
+        status: "ready"
+        routed: ""
+        policy: ToolPolicy { write: false, shell: false }
+        scroll: 0u64
+        spin: 0u64
+        screen: Screen.Home
+        menu_cursor: 0u64
+        models: []
+        model_cursor: 0u64
+        models_loaded: false
+        models_error: ""
+        expand_tools: false
+    }
+}
+
+priv fn flush_pending(mut s: TuiState) {
+    if s.pending.len() > 0 {
+        let text = s.pending.clone()
+        s.pending = ""
+        s.transcript.push(TranscriptEntry { role: "assistant", text })
+        s.scroll = 0u64
+    }
+}
+
+pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
+    match move msg {
+        .Redraw => tui.Action.Redraw
+        .Delta { text } => {
+            s.pending.push(text)
+            s.spin += 1u64
+            s.busy = true
+            s.status = "streaming"
+            tui.Action.Redraw
+        }
+        .ToolStarted { name, arguments } => {
+            flush_pending(mut s)
+            s.transcript.push(TranscriptEntry { role: "tool", text: format_tool_call(name, arguments) })
+            s.spin += 1u64
+            s.scroll = 0u64
+            tui.Action.Redraw
+        }
+        .ToolFinished { detail } => {
+            let n = s.transcript.len()
+            if n > 0u64 && s.transcript[n - 1u64].role == "tool" {
+                let old = s.transcript[n - 1u64].text.clone()
+                s.transcript[n - 1u64].text = "${old}\n${detail}"
+            } else {
+                s.transcript.push(TranscriptEntry { role: "result", text: detail })
+            }
+            s.scroll = 0u64
+            tui.Action.Redraw
+        }
+        .TurnDone { routed_via, served_model, .. } => {
+            flush_pending(mut s)
+            s.busy = false
+            s.routed = routed_via
+            s.status = if served_model.len() > 0 { "ready" } else { "ready" }
+            s.scroll = 0u64
+            tui.Action.Redraw
+        }
+        .TurnError { detail } => {
+            flush_pending(mut s)
+            s.transcript.push(TranscriptEntry { role: "error", text: detail })
+            s.busy = false
+            s.status = "error"
+            s.scroll = 0u64
+            tui.Action.Redraw
+        }
+        .ModelsLoaded { rows } => {
+            s.models = rows
+            s.models_loaded = true
+            s.models_error = ""
+            let n = s.models.len()
+            s.model_cursor = if n > 0u64 && s.model_cursor < n { s.model_cursor } else { 0u64 }
+            tui.Action.Redraw
+        }
+        .ModelsError { detail } => {
+            s.models_loaded = true
+            s.models_error = detail
+            tui.Action.Redraw
+        }
+    }
+}
+
+pub fn submit_text(mut s: TuiState, job_sink: std.sync.Sink<Job>, text: str) -> tui.Action {
+    let trimmed = text.trim()
+    if trimmed.len() == 0 { return tui.Action.Redraw }
+    if trimmed == "/quit" { return tui.Action.Quit }
+    if trimmed == "/clear" {
+        s.transcript.clear()
+        s.pending = ""
+        s.status = "ready"
+        return tui.Action.Redraw
+    }
+    if trimmed == "/write" {
+        s.policy.write = !s.policy.write
+        let note = if s.policy.write { "write_file: ON" } else { "write_file: OFF" }
+        s.transcript.push(TranscriptEntry { role: "system", text: note })
+        return tui.Action.Redraw
+    }
+    if trimmed == "/shell" {
+        s.policy.shell = !s.policy.shell
+        let note = if s.policy.shell { "run_command: ON" } else { "run_command: OFF" }
+        s.transcript.push(TranscriptEntry { role: "system", text: note })
+        return tui.Action.Redraw
+    }
+    let parts = trimmed.split(" ")
+    if parts.len() > 0 && parts[0] == "/model" {
+        if parts.len() > 1 {
+            s.model = "${parts[1]}"
+            s.transcript.push(TranscriptEntry { role: "system", text: "modelo: ${s.model}" })
+        } else {
+            open_models(mut s, job_sink)
+        }
+        return tui.Action.Redraw
+    }
+    if s.busy {
+        s.transcript.push(TranscriptEntry { role: "system", text: "ocupado: espera al final del turno actual" })
+        return tui.Action.Redraw
+    }
+    let prompt = "${trimmed}"
+    let job = Job { kind: JobKind.Chat, model: s.model.clone(), prompt: prompt.clone(), policy: s.policy }
+    match job_sink.send(move job) {
+        .Ok(()) => {
+            s.transcript.push(TranscriptEntry { role: "you", text: prompt })
+            s.pending = ""
+            s.busy = true
+            s.status = "working"
+            s.scroll = 0u64
+        }
+        .Err(_) => {
+            s.transcript.push(TranscriptEntry { role: "error", text: "no se pudo encolar el job" })
+        }
+    }
+    tui.Action.Redraw
+}
+
+priv const MENU_LEN: u64 = 6u64
+
+priv fn open_models(mut s: TuiState, job_sink: std.sync.Sink<Job>) {
+    s.screen = Screen.Models
+    s.model_cursor = 0u64
+    s.models_error = ""
+    if !s.models_loaded {
+        let job = Job { kind: JobKind.ListModels, model: "", prompt: "", policy: s.policy }
+        match job_sink.send(move job) {
+            .Ok(()) => {}
+            .Err(_) => { s.models_error = "no se pudo pedir la lista de modelos" }
+        }
+    }
+}
+
+priv fn refresh_models(mut s: TuiState, job_sink: std.sync.Sink<Job>) {
+    s.models_loaded = false
+    s.models.clear()
+    s.model_cursor = 0u64
+    s.models_error = ""
+    let job = Job { kind: JobKind.ListModels, model: "", prompt: "", policy: s.policy }
+    match job_sink.send(move job) {
+        .Ok(()) => {}
+        .Err(_) => { s.models_error = "no se pudo pedir la lista de modelos" }
+    }
+}
+
+priv fn menu_activate(mut s: TuiState, job_sink: std.sync.Sink<Job>, idx: u64) -> tui.Action {
+    match idx {
+        0u64 => {
+            s.screen = Screen.Chat
+            tui.Action.Redraw
+        }
+        1u64 => {
+            open_models(mut s, job_sink)
+            tui.Action.Redraw
+        }
+        2u64 => {
+            s.policy.write = !s.policy.write
+            tui.Action.Redraw
+        }
+        3u64 => {
+            s.policy.shell = !s.policy.shell
+            tui.Action.Redraw
+        }
+        4u64 => {
+            s.transcript.clear()
+            s.pending = ""
+            s.busy = false
+            s.status = "ready"
+            s.scroll = 0u64
+            tui.Action.Redraw
+        }
+        _ => tui.Action.Quit,
+    }
+}
+
+priv fn handle_home_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink<Job>) -> tui.Action {
+    if tui.matches_chord(tui.chord('q', 0), ev) { return tui.Action.Quit }
+    if tui.matches_chord(tui.chord('j', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
+        s.menu_cursor = (s.menu_cursor + 1u64) % MENU_LEN
+        return tui.Action.Redraw
+    }
+    if tui.matches_chord(tui.chord('k', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
+        s.menu_cursor = if s.menu_cursor > 0u64 { s.menu_cursor - 1u64 } else { MENU_LEN - 1u64 }
+        return tui.Action.Redraw
+    }
+    if tui.matches_chord(tui.chord(' ', 0), ev) {
+        if s.menu_cursor == 2u64 {
+            s.policy.write = !s.policy.write
+            return tui.Action.Redraw
+        }
+        if s.menu_cursor == 3u64 {
+            s.policy.shell = !s.policy.shell
+            return tui.Action.Redraw
+        }
+        return tui.Action.None
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+        let idx = s.menu_cursor
+        return menu_activate(mut s, job_sink, idx)
+    }
+    tui.Action.None
+}
+
+priv fn handle_models_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink<Job>) -> tui.Action {
+    if tui.matches_chord(tui.chord('q', 0), ev) { return tui.Action.Quit }
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        s.screen = Screen.Home
+        return tui.Action.Redraw
+    }
+    if tui.matches_chord(tui.chord('r', 0), ev) {
+        refresh_models(mut s, job_sink)
+        return tui.Action.Redraw
+    }
+    let n = s.models.len()
+    if tui.matches_chord(tui.chord('j', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
+        if n > 0u64 {
+            s.model_cursor = (s.model_cursor + 1u64) % n
+            return tui.Action.Redraw
+        }
+        return tui.Action.None
+    }
+    if tui.matches_chord(tui.chord('k', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
+        if n > 0u64 {
+            s.model_cursor = if s.model_cursor > 0u64 { s.model_cursor - 1u64 } else { n - 1u64 }
+            return tui.Action.Redraw
+        }
+        return tui.Action.None
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+        if n > 0u64 && s.model_cursor < n {
+            let picked = s.models[s.model_cursor].id.clone()
+            s.model = picked.clone()
+            s.transcript.push(TranscriptEntry { role: "system", text: "modelo: ${picked}" })
+            s.screen = Screen.Home
+            return tui.Action.Redraw
+        }
+        return tui.Action.None
+    }
+    tui.Action.None
+}
+
+priv fn handle_chat_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink<Job>) -> tui.Action {
+    match ev {
+        terminal.Event.Key { code, mods, kind, .. } => {
+            let action = s.input.handle_key(tui.KeyEvent { code, mods, kind })
+            match action {
+                .Changed => tui.Action.Redraw
+                .Submit => {
+                    let text = s.input.text().clone()
+                    s.input.clear()
+                    submit_text(mut s, job_sink, text)
+                }
+                .Cancel => {
+                    if s.input.is_empty() {
+                        s.screen = Screen.Home
+                    } else {
+                        s.input.clear()
+                    }
+                    tui.Action.Redraw
+                }
+                .None => {
+                    if code == terminal.KEY_UP && mods == 0 {
+                        s.scroll += 1
+                        tui.Action.Redraw
+                    } else if code == terminal.KEY_DOWN && mods == 0 {
+                        s.scroll = if s.scroll > 0 { s.scroll - 1 } else { 0 }
+                        tui.Action.Redraw
+                    } else {
+                        tui.Action.None
+                    }
+                }
+            }
+        }
+        _ => tui.Action.None
+    }
+}
+
+pub fn handle_event(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink<Job>) -> tui.Action {
+    if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+        return tui.Action.Quit
+    }
+    if tui.matches_chord(tui.chord('o', terminal.MOD_CTRL), ev) {
+        s.expand_tools = !s.expand_tools
+        return tui.Action.Redraw
+    }
+    match s.screen {
+        .Home => handle_home_keys(mut s, ev, job_sink)
+        .Models => handle_models_keys(mut s, ev, job_sink)
+        .Chat => handle_chat_keys(mut s, ev, job_sink)
+    }
+}
+
+priv fn format_tool_call(name: str, arguments: str) -> str {
+    if name == "read_file" {
+        let a = std.json.decode<ReadArgs>(arguments) ?? ReadArgs { path: "" }
+        if a.path.len() > 0 { return "Read(${a.path})" }
+    }
+    if name == "list_dir" {
+        let a = std.json.decode<ListArgs>(arguments) ?? ListArgs { path: "" }
+        if a.path.len() > 0 { return "List(${a.path})" }
+        return "List(.)"
+    }
+    if name == "write_file" {
+        let a = std.json.decode<WriteArgs>(arguments) ?? WriteArgs { path: "", content: "" }
+        if a.path.len() > 0 { return "Write(${a.path}, ${a.content.len()} bytes)" }
+    }
+    if name == "run_command" {
+        let a = std.json.decode<ShellArgs>(arguments) ?? ShellArgs { command: "" }
+        if a.command.len() > 0 { return "Bash($ ${a.command})" }
+    }
+    "${name}(${preview(arguments)})"
+}
+
+@derive(Copy)
+pub struct Rose {
+    base: ui.tokens.PackedColor
+    surface: ui.tokens.PackedColor
+    overlay: ui.tokens.PackedColor
+    text: ui.tokens.PackedColor
+    subtext: ui.tokens.PackedColor
+    lavender: ui.tokens.PackedColor
+    teal: ui.tokens.PackedColor
+    peach: ui.tokens.PackedColor
+    red: ui.tokens.PackedColor
+    blue: ui.tokens.PackedColor
+    mauve: ui.tokens.PackedColor
+    yellow: ui.tokens.PackedColor
+    blood: ui.tokens.PackedColor
+    border: ui.tokens.PackedColor
+    border_focus: ui.tokens.PackedColor
+}
+
+priv fn rose() -> Rose {
+    Rose {
+        base: ui.tokens.PackedColor.hex(0x09090bu32)
+        surface: ui.tokens.PackedColor.hex(0x111113u32)
+        overlay: ui.tokens.PackedColor.hex(0x71717au32)
+        text: ui.tokens.PackedColor.hex(0xfafafau32)
+        subtext: ui.tokens.PackedColor.hex(0xa1a1aau32)
+        lavender: ui.tokens.PackedColor.hex(0xdc1f3au32)
+        teal: ui.tokens.PackedColor.hex(0x4ade80u32)
+        peach: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        red: ui.tokens.PackedColor.hex(0xff4057u32)
+        blue: ui.tokens.PackedColor.hex(0x52525bu32)
+        mauve: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        yellow: ui.tokens.PackedColor.hex(0xfbbf24u32)
+        blood: ui.tokens.PackedColor.hex(0xdc1f3au32)
+        border: ui.tokens.PackedColor.hex(0x27272au32)
+        border_focus: ui.tokens.PackedColor.hex(0x52525bu32)
+    }
+}
+
+priv const FLM_DROP: [str; 6] = [
+    "  ▄█▄  ",
+    " █████ ",
+    "███████",
+    "███████",
+    " █████ ",
+    "  ▀▀▀  ",
+]
+
+priv const FLM_WORD: [str; 6] = [
+    "███████╗██╗     ███╗   ███╗",
+    "██╔════╝██║     ████╗ ████║",
+    "█████╗  ██║     ██╔████╔██║",
+    "██╔══╝  ██║     ██║╚██╔╝██║",
+    "██║     ███████╗██║ ╚═╝ ██║",
+    "╚═╝     ╚══════╝╚═╝     ╚═╝",
+]
+
+priv fn logo_row_color(i: u64, c: Rose) -> ui.tokens.PackedColor {
+    if i <= 1u64 { c.text }
+    else if i <= 3u64 { c.peach }
+    else { c.subtext }
+}
+
+priv const FLM_DROP_BIG: [str; 8] = [
+    "  ▄██▄  ",
+    " ██████ ",
+    "████████",
+    "████████",
+    "████████",
+    " ██████ ",
+    "  ████  ",
+    "   ▀▀   ",
+]
+
+priv const FLM_WORD_BIG: [str; 8] = [
+    "██████████   ██           ███      ███",
+    "██████████   ██           ████    ████",
+    "██           ██           █████  █████",
+    "██           ██           ██  ████  ██",
+    "████████     ██           ██   ██   ██",
+    "████████     ██           ██        ██",
+    "██           ██████████   ██        ██",
+    "██           ██████████   ██        ██",
+]
+
+priv fn logo_row_color_big(i: u64, c: Rose) -> ui.tokens.PackedColor {
+    if i <= 1u64 { c.text }
+    else if i <= 3u64 { c.peach }
+    else if i <= 5u64 { c.subtext }
+    else { c.overlay }
+}
+
+priv const SPIN_VERBS: [str; 6] = [
+    "Pensando",
+    "Razonando",
+    "Trabajando",
+    "Componiendo",
+    "Planificando",
+    "Revisando",
+]
+
+priv fn spinner_verb(spin: u64) -> str {
+    "${SPIN_VERBS[(spin / 4u64) % 6u64]}"
+}
+
+priv fn role_prefix(role: str) -> str {
+    match role {
+        "you" => "❯ "
+        "assistant" => "⏺ "
+        "tool" => "⏺ "
+        "result" => "  "
+        "hint" => "  "
+        "error" => "✗ "
+        "system" => "· "
+        _ => "  "
+    }
+}
+
+priv fn prefix_style(kind: str, c: Rose) -> tui.Style {
+    match kind {
+        "you" => tui.Style { foreground: c.lavender, bold: true }
+        "assistant" => tui.Style { foreground: c.lavender, bold: true }
+        "tool" => tui.Style { foreground: c.subtext, bold: true }
+        "result" => tui.Style { foreground: c.overlay }
+        "hint" => tui.Style { foreground: c.overlay, italic: true }
+        "error" => tui.Style { foreground: c.red, bold: true }
+        "system" => tui.Style { foreground: c.overlay }
+        "pending" => tui.Style { foreground: c.lavender, bold: true }
+        _ => tui.Style { foreground: c.subtext }
+    }
+}
+
+priv fn body_style(kind: str, c: Rose) -> tui.Style {
+    match kind {
+        "you" => tui.Style { foreground: c.text }
+        "assistant" => tui.Style { foreground: c.text }
+        "tool" => tui.Style { foreground: c.text }
+        "result" => tui.Style { foreground: c.subtext }
+        "hint" => tui.Style { foreground: c.overlay, italic: true }
+        "error" => tui.Style { foreground: c.red }
+        "system" => tui.Style { foreground: c.overlay }
+        "pending" => tui.Style { foreground: c.lavender }
+        _ => tui.Style { foreground: c.text }
+    }
+}
+
+priv fn wrap_line(text: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let w: u64 = if width < 2u64 { 2u64 } else { width }
+    for raw in text.split("\n") {
+        if raw.len() == 0 {
+            out.push("")
+        } else {
+            let start: u64 = 0
+            let lim: u64 = raw.len()
+            let cur: u64 = start
+            while cur < lim {
+                let br = ui.tokens.wrap_break(raw, cur, lim, w)
+                out.push("${raw[cur..br.end]}")
+                if br.next <= cur {
+                    cur = lim
+                } else {
+                    cur = br.next
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn build_display(s: TuiState, cols: u64) -> Vec<DisplayLine> {
+    let lines: Vec<DisplayLine> = []
+    let body_cols: u64 = if cols > 8u64 { cols - 6u64 } else { 2u64 }
+    let idx: u64 = 0
+    for e in s.transcript {
+        if idx > 0u64 {
+            lines.push(DisplayLine { prefix: "", body: "", kind: "spacer" })
+        }
+        if e.role == "tool" {
+            let parts = e.text.split("\n")
+            let header = if parts.len() > 0u64 { "${parts[0]}" } else { "" }
+            if s.expand_tools {
+                let header_wrapped = wrap_line(header, body_cols)
+                let hi: u64 = 0
+                for w in move header_wrapped {
+                    if hi == 0u64 {
+                        lines.push(DisplayLine { prefix: "⏺ ", body: w, kind: "tool" })
+                    } else {
+                        lines.push(DisplayLine { prefix: "  ", body: w, kind: "tool" })
+                    }
+                    hi += 1u64
+                }
+                if parts.len() > 1u64 {
+                    let out_lines: Vec<str> = []
+                    let oi: u64 = 1u64
+                    while oi < parts.len() {
+                        let raw = parts[oi]
+                        let wrapped = wrap_line(raw, body_cols)
+                        for w in move wrapped {
+                            out_lines.push(w)
+                        }
+                        oi += 1u64
+                    }
+                    let total = out_lines.len()
+                    let cap: u64 = if total < 400u64 { total } else { 400u64 }
+                    let j: u64 = 0u64
+                    for w in move out_lines {
+                        if j < cap {
+                            if j == 0u64 {
+                                lines.push(DisplayLine { prefix: "  ⎿ ", body: w, kind: "result" })
+                            } else {
+                                lines.push(DisplayLine { prefix: "    ", body: w, kind: "result" })
+                            }
+                        }
+                        j += 1u64
+                    }
+                }
+            } else {
+                let sum = ""
+                let oi: u64 = 1u64
+                while oi < parts.len() && sum.len() == 0u64 {
+                    let cand = "${parts[oi].trim()}"
+                    if cand.len() > 0u64 { sum = cand }
+                    oi += 1u64
+                }
+                let combined = if sum.len() > 0u64 { "${header}  ⎿ ${sum}" } else { header.clone() }
+                let wrapped = wrap_line(combined, body_cols)
+                let hi: u64 = 0
+                for w in move wrapped {
+                    if hi == 0u64 {
+                        lines.push(DisplayLine { prefix: "⏺ ", body: w, kind: "tool" })
+                    } else {
+                        lines.push(DisplayLine { prefix: "  ", body: w, kind: "tool" })
+                    }
+                    hi += 1u64
+                }
+                let output_lines: u64 = if parts.len() > 1u64 { parts.len() - 1u64 } else { 0u64 }
+                if output_lines > 1u64 {
+                    lines.push(DisplayLine { prefix: "  ", body: "ctrl+o to expand", kind: "hint" })
+                }
+            }
+        } else {
+            let prefix = role_prefix(e.role)
+            let wrapped = wrap_line(e.text, body_cols)
+            let i: u64 = 0
+            for w in move wrapped {
+                if i == 0u64 {
+                    lines.push(DisplayLine { prefix: prefix.clone(), body: w, kind: e.role.clone() })
+                } else {
+                    lines.push(DisplayLine { prefix: "  ", body: w, kind: e.role.clone() })
+                }
+                i += 1u64
+            }
+        }
+        idx += 1u64
+    }
+    if s.pending.len() > 0 {
+        let prefix = "${tui.kit.spinner_glyph(s.spin)} "
+        let wrapped = wrap_line(s.pending, body_cols)
+        let i: u64 = 0
+        for w in move wrapped {
+            if i == 0u64 {
+                lines.push(DisplayLine { prefix: prefix.clone(), body: w, kind: "pending" })
+            } else {
+                lines.push(DisplayLine { prefix: "  ", body: w, kind: "pending" })
+            }
+            i += 1u64
+        }
+    } else if s.busy {
+        let prefix = "${tui.kit.spinner_glyph(s.spin)} "
+        lines.push(DisplayLine { prefix, body: "${spinner_verb(s.spin)}…", kind: "pending" })
+    }
+    lines
+}
+
+priv fn menu_plain(mut v: tui.View<TuiMsg>, selected: bool, label: str, c: Rose) {
+    if selected {
+        v.rich { v =>
+            v.span("▌ ", tui.Style { foreground: c.lavender, bold: true })
+            v.span(label, tui.Style { foreground: c.text, bold: true })
+        }
+    } else {
+        v.rich { v =>
+            v.span("  ", tui.Style { foreground: c.overlay })
+            v.span(label, tui.Style { foreground: c.subtext })
+        }
+    }
+}
+
+priv fn menu_check(mut v: tui.View<TuiMsg>, selected: bool, on: bool, label: str, c: Rose) {
+    let marker = if on { "[x]" } else { "[ ]" }
+    if selected {
+        v.rich { v =>
+            v.span("▌ ", tui.Style { foreground: c.lavender, bold: true })
+            if on {
+                v.span(marker, tui.Style { foreground: c.teal, bold: true })
+            } else {
+                v.span(marker, tui.Style { foreground: c.overlay })
+            }
+            v.span(" ", tui.Style { foreground: c.text })
+            v.span(label, tui.Style { foreground: c.text, bold: true })
+        }
+    } else {
+        v.rich { v =>
+            v.span("  ", tui.Style { foreground: c.overlay })
+            if on {
+                v.span(marker, tui.Style { foreground: c.teal })
+            } else {
+                v.span(marker, tui.Style { foreground: c.overlay })
+            }
+            v.span(" ", tui.Style { foreground: c.subtext })
+            v.span(label, tui.Style { foreground: c.subtext })
+        }
+    }
+}
+
+priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c: Rose) {
+    let big = rows >= 36u64 && cols >= 60u64
+    v.col(tui.Box { width: .Fill, height: .Fill, align: .Center, justify: .Center }) { mut v =>
+        if big {
+            v.col(tui.Box { width: .Hug, height: .Hug, background: c.surface, border: .Rounded, border_color: c.border_focus, padding: .xy(2, 2), align: .Start }) { mut v =>
+                v.row(tui.Box { width: .Hug, height: .Hug, gap: 2, align: .Start }) { mut v =>
+                    v.col(tui.Box { width: .Hug, height: .Hug, align: .Start }) { mut v =>
+                        for i in 0..8u64 {
+                            v.text(FLM_DROP_BIG[i], foreground: c.lavender)
+                        }
+                    }
+                    v.col(tui.Box { width: .Hug, height: .Hug, align: .Start }) { mut v =>
+                        for i in 0..8u64 {
+                            v.text(FLM_WORD_BIG[i], foreground: logo_row_color_big(i, c))
+                        }
+                    }
+                }
+                v.spacer(.fixed(1), .fixed(1))
+                v.rich { v =>
+                    v.span("flm-harness 0.1.0", tui.Style { foreground: c.text, bold: true })
+                    v.span("  ·  Agents · Blood", tui.Style { foreground: c.subtext })
+                }
+                v.spacer(.fixed(1), .fixed(1))
+                v.divider(foreground: c.lavender, border: .Single)
+                v.spacer(.fixed(1), .fixed(1))
+                v.text("MENU", foreground: c.overlay, bold: true)
+                v.spacer(.fixed(1), .fixed(1))
+                menu_plain(mut v, s.menu_cursor == 0u64, "Chat", c)
+                menu_plain(mut v, s.menu_cursor == 1u64, "Models", c)
+                menu_check(mut v, s.menu_cursor == 2u64, s.policy.write, "write_file", c)
+                menu_check(mut v, s.menu_cursor == 3u64, s.policy.shell, "run_command", c)
+                menu_plain(mut v, s.menu_cursor == 4u64, "Clear transcript", c)
+                menu_plain(mut v, s.menu_cursor == 5u64, "Quit", c)
+                v.spacer(.fixed(1), .fixed(1))
+                v.divider(foreground: c.border, border: .Single)
+                v.spacer(.fixed(1), .fixed(1))
+                v.text("j/k move  ·  enter select  ·  space toggle  ·  q quit", foreground: c.overlay)
+            }
+        } else {
+            v.col(tui.Box { width: .Hug, height: .Hug, background: c.surface, border: .Rounded, border_color: c.border_focus, padding: .xy(2, 1), align: .Start }) { mut v =>
+                v.rich { v =>
+                    v.span("▄█▄ ", tui.Style { foreground: c.lavender, bold: true })
+                    v.span("flm-harness", tui.Style { foreground: c.text, bold: true })
+                    v.span(" 0.1.0", tui.Style { foreground: c.overlay })
+                }
+                v.spacer(.fixed(1), .fixed(1))
+                v.text("Agents · Blood", foreground: c.subtext)
+                v.spacer(.fixed(1), .fixed(1))
+                v.divider(foreground: c.border, border: .Single)
+                v.spacer(.fixed(1), .fixed(1))
+                v.text("MENU", foreground: c.overlay, bold: true)
+                v.spacer(.fixed(1), .fixed(1))
+                menu_plain(mut v, s.menu_cursor == 0u64, "Chat", c)
+                menu_plain(mut v, s.menu_cursor == 1u64, "Models", c)
+                menu_check(mut v, s.menu_cursor == 2u64, s.policy.write, "write_file", c)
+                menu_check(mut v, s.menu_cursor == 3u64, s.policy.shell, "run_command", c)
+                menu_plain(mut v, s.menu_cursor == 4u64, "Clear transcript", c)
+                menu_plain(mut v, s.menu_cursor == 5u64, "Quit", c)
+                v.spacer(.fixed(1), .fixed(1))
+                v.text("j/k  ·  enter  ·  space  ·  q", foreground: c.overlay)
+            }
+        }
+    }
+}
+
+priv fn draw_models(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c: Rose) {
+    let body_h: u64 = if rows > 6u64 { rows - 5u64 } else { 1u64 }
+    let list_h: u64 = if body_h > 4u64 { body_h - 4u64 } else { 1u64 }
+    v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        v.col(tui.Box { width: .Fill, height: .Hug, align: .Start }) { mut v =>
+            v.text("Models", foreground: c.text, bold: true)
+            v.spacer(.fixed(1), .fixed(1))
+            v.text("j/k mover  ·  enter usar  ·  esc volver  ·  r recargar", foreground: c.overlay)
+            v.spacer(.fixed(1), .fixed(1))
+        }
+        if s.models_error.len() > 0 {
+            v.text("✗ ${s.models_error}", foreground: c.red, bold: true)
+        } else if !s.models_loaded {
+            v.text("${tui.kit.spinner_glyph(s.spin)} ${spinner_verb(s.spin)}…", foreground: c.lavender, bold: true)
+        } else if s.models.len() == 0 {
+            v.text("(sin modelos)", foreground: c.overlay)
+        } else {
+            let total = s.models.len()
+            let start: u64 = if total > list_h {
+                if s.model_cursor >= list_h { s.model_cursor - list_h + 1u64 } else { 0u64 }
+            } else {
+                0u64
+            }
+            let end: u64 = if start + list_h < total { start + list_h } else { total }
+            for i in start..end {
+                let m = s.models[i]
+                let selected = i == s.model_cursor
+                let ctx_text = match m.context_window {
+                    .Some(n) => "${n}"
+                    .None => "?"
+                }
+                let tools_text = if m.tools { "tools" } else { "-" }
+                let ready_text = if m.ready { "ready" } else { "-" }
+                let meta = "${ctx_text} ctx · ${tools_text} · ${ready_text}"
+                if selected {
+                    v.rich { v =>
+                        v.span("▌ ", tui.Style { foreground: c.lavender, bold: true })
+                        v.span(m.id.clone(), tui.Style { foreground: c.text, bold: true })
+                        v.span("  ", tui.Style { foreground: c.overlay })
+                        v.span(meta, tui.Style { foreground: c.subtext })
+                    }
+                } else {
+                    v.rich { v =>
+                        v.span("  ", tui.Style { foreground: c.overlay })
+                        v.span(m.id.clone(), tui.Style { foreground: c.subtext })
+                        v.span("  ", tui.Style { foreground: c.overlay })
+                        v.span(meta, tui.Style { foreground: c.overlay })
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
+    let cols: u64 = v.width().to_u64()
+    let rows: u64 = v.height().to_u64()
+    let c = rose()
+    let screen_label = match s.screen {
+        .Home => "menu"
+        .Chat => "chat"
+        .Models => "models"
+    }
+    v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: c.base, padding: .xy(1, 1) }) { mut v =>
+        v.row_keyed("header", tui.Box { width: .Fill, height: .fixed(1), align: .Center }) { mut v =>
+            v.rich { v =>
+                v.span("flm", tui.Style { foreground: c.lavender, bold: true })
+                v.span(" / ", tui.Style { foreground: c.overlay })
+                v.span(screen_label, tui.Style { foreground: c.subtext })
+            }
+            v.spacer(.Fill, .fixed(1))
+            if s.routed.len() > 0 {
+                v.rich { v =>
+                    v.span("via ", tui.Style { foreground: c.overlay })
+                    v.span(s.routed.clone(), tui.Style { foreground: c.subtext })
+                }
+            }
+        }
+        v.divider(foreground: c.border, border: .Single)
+        if s.screen == .Chat {
+            let lines = build_display(s, cols)
+            let total = lines.len()
+            let view_h: u64 = if rows > 11u64 { rows - 10u64 } else { 1u64 }
+            let scrollable: u64 = if total > view_h { total - view_h } else { 0u64 }
+            let back: u64 = if s.scroll > scrollable { scrollable } else { s.scroll }
+            let start: u64 = scrollable - back
+            let end: u64 = if start + view_h < total { start + view_h } else { total }
+            v.col(tui.Box { width: .Fill, height: .Fill, justify: .End }) { mut v =>
+                for i in start..end {
+                    let line = lines[i]
+                    let pst = prefix_style(line.kind, c)
+                    let bst = body_style(line.kind, c)
+                    let row_bg = if line.kind == "tool" { c.surface } else { c.base }
+                    v.rich(tui.TextOptions { width: .Fill, background: row_bg }) { v =>
+                        v.span(line.prefix, pst)
+                        v.span(line.body, bst)
+                    }
+                }
+            }
+        } else if s.screen == .Home {
+            draw_home(s, mut v, rows, cols, c)
+        } else {
+            draw_models(s, mut v, rows, cols, c)
+        }
+        if s.screen == .Chat {
+            v.row_keyed("composer", tui.Box { width: .Fill, background: c.base, border: .Rounded, border_color: c.border_focus, padding: .xy(1, 1), align: .Center }) { mut v =>
+                v.text("❯ ", foreground: c.lavender, bold: true)
+                tui.text_input(
+                    mut v,
+                    "input",
+                    mut s.input,
+                    "Message flm…",
+                    tui.TextInputOptions {
+                        width: .Fill
+                        border: .None
+                        background: c.base
+                        foreground: c.text
+                        placeholder_color: c.overlay
+                    },
+                )
+            }
+        }
+        v.row_keyed("status", tui.Box { width: .Fill, height: .fixed(1), align: .Center }) { mut v =>
+            v.rich { v =>
+                v.span("model ", tui.Style { foreground: c.overlay })
+                v.span(s.model.clone(), tui.Style { foreground: c.text, bold: true })
+                v.span(" · ", tui.Style { foreground: c.border })
+                let cwd_text = if s.cwd.len() > 0 { s.cwd.clone() } else { "~" }
+                v.span(cwd_text, tui.Style { foreground: c.subtext })
+                v.span(" · ", tui.Style { foreground: c.border })
+                v.span("write ", tui.Style { foreground: c.overlay })
+                if s.policy.write {
+                    v.span("on", tui.Style { foreground: c.yellow, bold: true })
+                } else {
+                    v.span("off", tui.Style { foreground: c.subtext })
+                }
+                v.span(" · shell ", tui.Style { foreground: c.overlay })
+                if s.policy.shell {
+                    v.span("on", tui.Style { foreground: c.yellow, bold: true })
+                } else {
+                    v.span("off", tui.Style { foreground: c.subtext })
+                }
+            }
+            v.spacer(.Fill, .fixed(1))
+            v.rich { v =>
+                if s.busy {
+                    v.span("${tui.kit.spinner_glyph(s.spin)} ${spinner_verb(s.spin)}", tui.Style { foreground: c.lavender, bold: true })
+                } else if s.status == "error" {
+                    v.span("✗ error", tui.Style { foreground: c.red, bold: true })
+                } else {
+                    v.span("● ready", tui.Style { foreground: c.teal, bold: true })
+                }
+            }
+        }
+    }
+}
+
+priv fn emit(sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, move msg: TuiMsg) needs { terminal.TermWakeSys } {
+    match sink.send(move msg) {
+        .Ok(()) => {}
+        .Err(_) => {}
+    }
+    let _ = waker.wake()
+}
+
+priv fn worker_system_prompt() -> str {
+    "You are a precise coding assistant running inside a terminal harness. Only call a tool when the request needs it (inspecting or modifying files or running commands); answer directly for simple conversation. Keep answers concise."
+}
+
+priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) -> () needs { http.Client, std.sys.Fs, std.sys.Process, terminal.TermWakeSys } {
+    let model = if job.model.len() > 0 { job.model.clone() } else { cfg.defaultModel.clone() }
+    history.push(ChatMessage { role: "user", content: .Some(job.prompt.clone()), tool_calls: .None, tool_call_id: .None })
+    let policy = job.policy
+    let step: u64 = 0
+    let done = false
+    while !done && step < 8u64 {
+        step += 1
+        let attempt: Result<CompletionOutcome, FlmError> = try {
+            .Ok(stream_complete(
+                cfg,
+                key,
+                model.clone(),
+                history.clone(),
+                .Some(tool_specs()),
+                .None,
+                { text => { emit(sink, waker, TuiMsg.Delta { text: "${text}" }) } },
+            )?)
+        } catch {
+            e => .Err(e)
+        }
+        match attempt {
+            .Err(err) => {
+                emit(sink, waker, TuiMsg.TurnError { detail: "${err}" })
+                done = true
+            }
+            .Ok(out) => {
+                let calls = out.tool_calls
+                if calls.len() == 0 {
+                    history.push(ChatMessage { role: "assistant", content: .Some(out.content.clone()), tool_calls: .None, tool_call_id: .None })
+                    emit(sink, waker, TuiMsg.TurnDone { routed_via: out.routed_via, served_model: out.served_model })
+                    done = true
+                } else {
+                    let assistant_content: Option<str> = if out.content.len() > 0 { .Some(out.content.clone()) } else { .None }
+                    history.push(ChatMessage { role: "assistant", content: assistant_content, tool_calls: .Some(calls.clone()), tool_call_id: .None })
+                    for call in move calls {
+                        emit(sink, waker, TuiMsg.ToolStarted { name: call.function.name.clone(), arguments: call.function.arguments.clone() })
+                        let res = dispatch_tool(call.function.name, call.function.arguments, policy)
+                        emit(sink, waker, TuiMsg.ToolFinished { detail: res.clone() })
+                        history.push(ChatMessage { role: "tool", content: .Some(res), tool_calls: .None, tool_call_id: .Some(call.id.clone()) })
+                    }
+                }
+            }
+        }
+    }
+    if !done {
+        emit(sink, waker, TuiMsg.TurnError { detail: "max steps reached" })
+    }
+}
+
+priv fn list_models(cfg: Config, key: str, sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) -> () needs { http.Client, terminal.TermWakeSys } {
+    let attempt: Result<ModelList, FlmError> = try { .Ok(fetch_models(cfg, key)?) } catch { e => .Err(e) }
+    match attempt {
+        .Err(err) => emit(sink, waker, TuiMsg.ModelsError { detail: "${err}" })
+        .Ok(list) => {
+            let rows: Vec<ModelRow> = []
+            for m in list.data {
+                let tools = model_has_tools(m)
+                let ready = match m.execution_status { .Some(st) => st == "ready", .None => false }
+                let ctx = m.context_window
+                rows.push(ModelRow { id: m.id.clone(), context_window: ctx, tools, ready })
+            }
+            emit(sink, waker, TuiMsg.ModelsLoaded { rows })
+        }
+    }
+}
+
+priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, cfg: Config, key: str) needs { http.Client, std.sys.Fs, std.sys.Process, terminal.TermWakeSys } {
+    let history: Vec<ChatMessage> = [
+        ChatMessage { role: "system", content: .Some(worker_system_prompt()), tool_calls: .None, tool_call_id: .None }
+    ]
+    let running = true
+    while running {
+        let got: Result<Job, str> = try { .Ok(jobs.recv()?) } catch {
+            std.sync.ChannelClosed { .. } => .Err("closed")
+        }
+        match got {
+            .Err(_) => { running = false }
+            .Ok(job) => {
+                let kind = job.kind
+                if kind == JobKind.Chat {
+                    run_job(cfg, key, job, mut history, rx_sink, waker)
+                } else {
+                    list_models(cfg, key, rx_sink, waker)
+                }
+            }
+        }
+    }
+}
+
+priv fn short_cwd(path: str) -> str {
+    if path.len() == 0 { return "~" }
+    let parts = path.split("/")
+    let name = ""
+    let k: u64 = 0
+    let n = parts.len()
+    while k < n {
+        let p = parts[k]
+        if p.len() > 0 { name = "${p}" }
+        k += 1
+    }
+    if name.len() > 0 { "~/…/${name}" } else { "/" }
+}
+
+pub fn run_tui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
+    let cfg = load_config()?
+    let key = load_api_key(cfg)?
+    let wch = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wch)
+    let waker = wch.waker()
+    let inbox = std.sync.Channel.new<TuiMsg>(256u64)
+    let rx_sink = inbox.sink()
+    let jobs = std.sync.Channel.new<Job>(16u64)
+    let job_sink = jobs.sink()
+    let rcfg = tui.RunConfig { title: "flm", tick_ms: 0u64 }
+    let rt: tui.Runtime<TuiMsg> = tui.Runtime.new<TuiMsg>(120u16, 40u16, ui.tokens.Theme.Dark, terminal.caps_from_env(), rcfg)
+    let pwd = std.sys.Env.var("PWD") ?? ""
+    let state = initial_state(cfg.defaultModel.clone(), short_cwd(pwd))
+    run_intro()
+    let rc: i32 = 1i32
+    scope {
+        let worker = fork { worker_loop(jobs, rx_sink, waker, cfg, key) }
+        rc = tui.run(
+            mut rt,
+            mut state,
+            rcfg,
+            wch,
+            inbox,
+            { mut s, mut v => draw(mut s, mut v) },
+            { mut s, move msg => update(mut s, move msg) },
+            { mut s, ev, _ => handle_event(mut s, ev, job_sink) },
+        )
+        std.sync.Channel.close(jobs)
+        std.sync.Channel.close(inbox)
+        let _: () = std.tasks.Task.join_ok(move worker)
+        std.sync.Sink.release(move job_sink)
+        std.sync.Sink.release(move rx_sink)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move inbox)
+    }
+    if rc == 0 { 0u8 } else { 1u8 }
+}

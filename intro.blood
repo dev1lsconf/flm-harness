@@ -1,0 +1,206 @@
+namespace flm_harness
+
+const LOGO_START: u64 = 6
+const LOGO_ROW_STEP: u64 = 3
+const TAGLINE_FRAME: u64 = 30
+const TOTAL_FRAMES: u64 = 84
+const FRAME_NS: u64 = 33_000_000
+
+const WORD_W: u64 = 38
+const DROP_W: u64 = 8
+const LOGO_H: u64 = 8
+const LOGO_W: u64 = 48
+
+const BASE: u32 = 0x09090B
+const TAGLINE_COLOR: u32 = 0xA1A1AA
+const HINT_COLOR: u32 = 0x71717A
+
+const DROP_MASK: [u64; 8] = [0x3Cu64, 0x7Eu64, 0xFFu64, 0xFFu64, 0xFFu64, 0x7Eu64, 0x3Cu64, 0x18u64]
+
+const WORD_MASK: [u64; 8] = [
+    0x381C0063FFu64,
+    0x3C3C0063FFu64,
+    0x3E7C006003u64,
+    0x33CC006003u64,
+    0x318C0060FFu64,
+    0x300C0060FFu64,
+    0x300C7FE003u64,
+    0x300C7FE003u64,
+]
+
+const DROP_COLORS: [u32; 8] = [
+    0xFFE4E7u32, 0xFFB3BCu32, 0xFF7A8Au32, 0xFF4057u32, 0xDC1F3Au32, 0xC21832u32, 0x8F1024u32, 0x5E0A17u32,
+]
+
+const WORD_COLORS: [u32; 8] = [
+    0xFAFAFAu32, 0xFAFAFAu32, 0xF4D9DBu32, 0xEDB3B8u32, 0xE47E88u32, 0xD94E60u32, 0xDC1F3Au32, 0xB5122Cu32,
+]
+
+priv fn text_cols(s: str) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if (b & 0xC0u8) != 0x80u8 {
+            n += 1u64
+        }
+    }
+    n
+}
+
+priv fn paint_cell(mut g: terminal.Grid, col: u64, row: u64, ch: u32, fg: u32, bg: u32) {
+    terminal.put_char(
+        mut g,
+        col,
+        row,
+        std.text.Char(ch),
+        terminal.style_fg_bg(terminal.hex_color(fg), terminal.hex_color(bg)),
+    )
+}
+
+priv fn skip_requested() -> bool needs { std.sys.Env } {
+    match std.sys.Env.var("FLM_NO_INTRO") {
+        .Some(v) => v.len() > 0
+        .None => false
+    }
+}
+
+pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+    if skip_requested() {
+        return
+    }
+    let h = terminal.Host.open_options(terminal.HostOptions {
+        mouse: false
+        kitty: false
+        probes: false
+        inline: 0u16
+    })
+    if !h.is_tty() {
+        let _ = terminal.Host.close(move h)
+        return
+    }
+    let size = h.size()
+    let cols: u64 = size.ws_col.to_u64()
+    let rows: u64 = size.ws_row.to_u64()
+    if cols < 40u64 || rows < 10u64 {
+        let _ = terminal.Host.close(move h)
+        return
+    }
+    let pool_rows: u64 = if rows > 6u64 { rows - 4u64 } else { rows }
+    let big: bool = cols >= 52u64 && pool_rows >= 10u64
+    let pool_cols: u64 = cols
+    let liquid = Liquid.new(pool_rows, pool_cols)
+    let indices: Vec<u8> = Vec.with_capacity(pool_cols * pool_rows * 2u64)
+    let scr = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, cols.to_u16(), rows.to_u16())
+    let drop_x: u64 = if big { (cols - LOGO_W) / 2u64 } else { 0u64 }
+    let word_x: u64 = drop_x + DROP_W + 2u64
+    let base_y: u64 = if big { (pool_rows - LOGO_H) / 2u64 } else { 0u64 }
+    let tagline = "flm-harness 0.1.0  ·  Agents · Blood"
+    let hint = "any key to skip"
+    let rev: u64 = 0u64
+    let buf: [u8; 256] = [0; 256]
+    for frame in 0..TOTAL_FRAMES {
+        liquid.ambient()
+        if frame == 0u64 {
+            liquid.splash(pool_cols.to_f64() / 2.0, pool_rows.to_f64(), 0.11, 4.5)
+        }
+        if frame == 1u64 {
+            liquid.splash(pool_cols.to_f64() * 0.22, pool_rows.to_f64() * 0.7, 0.06, 3.0)
+            liquid.splash(pool_cols.to_f64() * 0.78, pool_rows.to_f64() * 1.1, 0.06, 3.0)
+        }
+        if frame == 44u64 {
+            liquid.splash(pool_cols.to_f64() * 0.5, pool_rows.to_f64(), 0.06, 4.2)
+        }
+        if frame == 58u64 {
+            liquid.splash(pool_cols.to_f64() * 0.26, pool_rows.to_f64() * 0.8, 0.04, 2.8)
+            liquid.splash(pool_cols.to_f64() * 0.74, pool_rows.to_f64() * 1.1, 0.04, 2.8)
+        }
+        if big && frame >= LOGO_START {
+            let rel: u64 = frame - LOGO_START
+            if rel % LOGO_ROW_STEP == 0u64 {
+                let row_i: u64 = rel / LOGO_ROW_STEP
+                if row_i < LOGO_H {
+                    let py: f64 = ((base_y + row_i) * 2u64).to_f64() + 1.0
+                    liquid.splash((drop_x + 4u64).to_f64(), py, 0.045, 2.2)
+                    liquid.splash((word_x + 8u64).to_f64(), py, 0.05, 2.4)
+                    liquid.splash((word_x + WORD_W - 8u64).to_f64(), py, 0.05, 2.4)
+                }
+            }
+        }
+        liquid.step()
+        liquid.shade_indices(mut indices)
+        for y in 0..pool_rows {
+            for col in 0..pool_cols {
+                let top: u64 = indices[(y * 2u64) * pool_cols + col].to_u64()
+                let bot: u64 = indices[(y * 2u64 + 1u64) * pool_cols + col].to_u64()
+                let top_rgb: u32 = liquid.ramp[top]
+                let bot_rgb: u32 = liquid.ramp[bot]
+                let logo = 0u32
+                let fg: u32 = top_rgb
+                if big && y >= base_y && y < base_y + LOGO_H {
+                    let i: u64 = y - base_y
+                    if frame >= LOGO_START + i * LOGO_ROW_STEP {
+                        if col >= drop_x && col < drop_x + DROP_W {
+                            if ((DROP_MASK[i] >> (col - drop_x)) & 1u64) != 0u64 {
+                                logo = 1u32
+                                fg = DROP_COLORS[i]
+                            }
+                        } else if col >= word_x && col < word_x + WORD_W {
+                            if ((WORD_MASK[i] >> (col - word_x)) & 1u64) != 0u64 {
+                                logo = 2u32
+                                fg = WORD_COLORS[i]
+                            }
+                        }
+                    }
+                }
+                if logo == 0u32 {
+                    paint_cell(mut scr.grid, col, y, 0x2580u32, top_rgb, bot_rgb)
+                } else {
+                    paint_cell(mut scr.grid, col, y, 0x2588u32, fg, bot_rgb)
+                }
+            }
+        }
+        let strip_start: u64 = pool_rows
+        for y in strip_start..rows {
+            for col in 0..cols {
+                paint_cell(mut scr.grid, col, y, 0x20u32, 0xFAFAFAu32, BASE)
+            }
+        }
+        if frame >= TAGLINE_FRAME {
+            let tw: u64 = text_cols(tagline)
+            if cols >= tw {
+                let tx: u64 = (cols - tw) / 2u64
+                let _ = terminal.put_str(
+                    mut scr.grid,
+                    tx,
+                    pool_rows + 1u64,
+                    tagline,
+                    terminal.style_fg_bg(terminal.hex_color(TAGLINE_COLOR), terminal.hex_color(BASE)),
+                )
+            }
+            let hw: u64 = text_cols(hint)
+            if cols >= hw && rows >= pool_rows + 3u64 {
+                let hx: u64 = (cols - hw) / 2u64
+                let _ = terminal.put_str(
+                    mut scr.grid,
+                    hx,
+                    pool_rows + 2u64,
+                    hint,
+                    terminal.style_fg_bg(terminal.hex_color(HINT_COLOR), terminal.hex_color(BASE)),
+                )
+            }
+        }
+        let bytes: u64 = terminal.Screen.present(mut scr, rev)
+        rev += 1u64
+        if !terminal.Host.show(mut h, mut scr, bytes) {
+            break
+        }
+        if frame + 1u64 < TOTAL_FRAMES {
+            let deadline: u64 = h.now() + FRAME_NS
+            let got: i64 = h.read(deadline, mut buf)
+            if got != 0i64 {
+                break
+            }
+        }
+    }
+    let _ = terminal.Host.close(move h)
+}

@@ -1,0 +1,172 @@
+namespace flm_harness
+
+test "tui update streams pending text into the transcript" {
+    let state = initial_state("auto")
+    let a1 = update(mut state, TuiMsg.Delta { text: "hola " })
+    assert a1 == tui.Action.Redraw
+    update(mut state, TuiMsg.Delta { text: "mundo" })
+    assert state.pending == "hola mundo"
+    assert state.busy
+    update(mut state, TuiMsg.TurnDone { routed_via: "p/m", served_model: "m" })
+    assert !state.busy
+    assert state.transcript.len() == 1
+    assert state.transcript[0].role == "assistant"
+    assert state.transcript[0].text == "hola mundo"
+    assert state.routed == "p/m"
+    update(mut state, TuiMsg.TurnError { detail: "boom" })
+    assert state.status == "error"
+    assert state.transcript.len() == 2
+    assert state.transcript[1].role == "error"
+}
+
+test "tui tool events append output to the tool block" {
+    let state = initial_state("auto")
+    update(mut state, TuiMsg.ToolStarted { name: "read_file", arguments: r#"{"path":"a.txt"}"# })
+    assert state.transcript.len() == 1
+    assert state.transcript[0].role == "tool"
+    assert state.transcript[0].text == "Read(a.txt)"
+    update(mut state, TuiMsg.ToolFinished { detail: "line1\nline2" })
+    assert state.transcript.len() == 1
+    assert state.transcript[0].role == "tool"
+    assert state.transcript[0].text == "Read(a.txt)\nline1\nline2"
+}
+
+test "tui submit_text queues jobs and handles slash commands" {
+    let state = initial_state("auto")
+    let jobs = std.sync.Channel.new<Job>(4u64)
+    let sink = jobs.sink()
+    let a1 = submit_text(mut state, sink, "/model auto:fast")
+    assert a1 == tui.Action.Redraw
+    assert state.model == "auto:fast"
+    let a2 = submit_text(mut state, sink, "hola")
+    assert a2 == tui.Action.Redraw
+    assert state.busy
+    match jobs.try_recv() {
+        .Ok(job) => {
+            assert job.prompt == "hola"
+            assert job.model == "auto:fast"
+        }
+        .Err(_) => assert false
+    }
+    let a3 = submit_text(mut state, sink, "/quit")
+    assert a3 == tui.Action.Quit
+    let a4 = submit_text(mut state, sink, "/clear")
+    assert a4 == tui.Action.Redraw
+    assert state.transcript.len() == 0
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
+test "tui build_display wraps and prefixes" {
+    let state = initial_state("auto")
+    state.transcript.push(TranscriptEntry { role: "you", text: "abcdefghijklmnopqrstuvwxyz" })
+    let lines = build_display(state, 20u64)
+    assert lines.len() == 2
+    assert lines[0].prefix == "❯ "
+    assert lines[0].body == "abcdefghijklmn"
+    assert lines[1].prefix == "  "
+    assert lines[1].body == "opqrstuvwxyz"
+}
+
+test "tui tool block collapses to one line and expands with ctrl+o" {
+    let state = initial_state("auto")
+    update(mut state, TuiMsg.ToolStarted { name: "run_command", arguments: r#"{"command":"ls -la"}"# })
+    update(mut state, TuiMsg.ToolFinished { detail: "l1\nl2\nl3\nl4\nl5\nl6\nl7" })
+    let collapsed = build_display(state, 60u64)
+    assert collapsed[0].prefix == "⏺ "
+    assert collapsed[0].body == "Bash($ ls -la)  ⎿ l1"
+    let hints: u64 = 0
+    let results: u64 = 0
+    for l in collapsed {
+        if l.kind == "hint" { hints += 1 }
+        if l.kind == "result" { results += 1 }
+    }
+    assert hints == 1
+    assert results == 0
+    state.expand_tools = true
+    let expanded = build_display(state, 60u64)
+    assert expanded[0].body == "Bash($ ls -la)"
+    assert expanded[1].prefix == "  ⎿ "
+    assert expanded[1].body == "l1"
+    let hints2: u64 = 0
+    let results2: u64 = 0
+    for l in expanded {
+        if l.kind == "hint" { hints2 += 1 }
+        if l.kind == "result" { results2 += 1 }
+    }
+    assert hints2 == 0
+    assert results2 == 7
+}
+
+test "tui draws welcome card, header and transcript headlessly" {
+    let app = tui.TestApp.new<TuiMsg>(80u16, 24u16)
+    let state = initial_state("auto", "~/flm-harness")
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("flm-harness")
+    assert !app.contains("FreeLLMAPI")
+    assert app.contains("ready")
+    assert app.contains("MENU")
+    state.screen = Screen.Chat
+    state.transcript.push(TranscriptEntry { role: "assistant", text: "respuesta de prueba" })
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("respuesta de prueba")
+    assert app.contains("● ready")
+    assert !app.contains("ctrl+o verbose")
+    assert !app.contains("enter enviar")
+}
+
+test "tui home menu uses j/k, space, enter and esc like gentle-ai" {
+    let state = initial_state("auto")
+    let jobs = std.sync.Channel.new<Job>(8u64)
+    let sink = jobs.sink()
+    let ev_j = terminal.Event.Key { code: 'j', mods: 0u8, kind: terminal.KEY_PRESS }
+    let ev_k = terminal.Event.Key { code: 'k', mods: 0u8, kind: terminal.KEY_PRESS }
+    let ev_space = terminal.Event.Key { code: ' ', mods: 0u8, kind: terminal.KEY_PRESS }
+    let ev_enter = terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }
+    let ev_esc = terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_j, sink)
+    assert state.menu_cursor == 1u64
+    handle_event(mut state, ev_j, sink)
+    assert state.menu_cursor == 2u64
+    handle_event(mut state, ev_space, sink)
+    assert state.policy.write
+    handle_event(mut state, ev_k, sink)
+    assert state.menu_cursor == 1u64
+    handle_event(mut state, ev_enter, sink)
+    assert state.screen == Screen.Models
+    match jobs.try_recv() {
+        .Ok(job) => assert job.kind == JobKind.ListModels,
+        .Err(_) => assert false,
+    }
+    handle_event(mut state, ev_esc, sink)
+    assert state.screen == Screen.Home
+    state.menu_cursor = 0u64
+    handle_event(mut state, ev_enter, sink)
+    assert state.screen == Screen.Chat
+    handle_event(mut state, ev_esc, sink)
+    assert state.screen == Screen.Home
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
+test "tui models picker selects model with j and enter" {
+    let state = initial_state("auto")
+    let jobs = std.sync.Channel.new<Job>(4u64)
+    let sink = jobs.sink()
+    state.screen = Screen.Models
+    update(mut state, TuiMsg.ModelsLoaded { rows: [
+        ModelRow { id: "auto", context_window: .Some(131072u64), tools: true, ready: true },
+        ModelRow { id: "qwen-3.8-27b", context_window: .Some(262144u64), tools: true, ready: true },
+    ] })
+    assert state.models_loaded
+    assert state.models.len() == 2
+    let ev_j = terminal.Event.Key { code: 'j', mods: 0u8, kind: terminal.KEY_PRESS }
+    let ev_enter = terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_j, sink)
+    assert state.model_cursor == 1u64
+    handle_event(mut state, ev_enter, sink)
+    assert state.model == "qwen-3.8-27b"
+    assert state.screen == Screen.Home
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}

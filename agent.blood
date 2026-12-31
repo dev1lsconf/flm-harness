@@ -1,0 +1,35 @@
+namespace flm_harness
+
+priv fn system_prompt() -> str {
+    "You are a precise coding assistant running inside a terminal harness. Use the provided tools when you need to inspect or modify files or run commands. Keep answers concise."
+}
+
+pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: ToolPolicy, prompt: str) -> str needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { FlmError } {
+    let messages: Vec<ChatMessage> = []
+    messages.push(ChatMessage { role: "system", content: .Some(system_prompt()), tool_calls: .None, tool_call_id: .None })
+    messages.push(ChatMessage { role: "user", content: .Some(prompt.clone()), tool_calls: .None, tool_call_id: .None })
+    let answer = ""
+    let step: u64 = 0
+    let done = false
+    while !done && step < max_steps {
+        step += 1
+        let out = complete(cfg, key, model.clone(), messages.clone(), .Some(tool_specs()), .None)?
+        let text = out.content
+        let calls = out.tool_calls
+        if calls.len() == 0 {
+            answer = text
+            done = true
+        } else {
+            let assistant_content: Option<str> = if text.len() > 0 { .Some(text.clone()) } else { .None }
+            messages.push(ChatMessage { role: "assistant", content: assistant_content, tool_calls: .Some(calls.clone()), tool_call_id: .None })
+            for call in calls {
+                std.sys.Stdio.eprintln("tool ${call.function.name}: ${preview(call.function.arguments)}")
+                let result = dispatch_tool(call.function.name, call.function.arguments, policy)
+                std.sys.Stdio.eprintln("-> ${preview(result)}")
+                messages.push(ChatMessage { role: "tool", content: .Some(result), tool_calls: .None, tool_call_id: .Some(call.id.clone()) })
+            }
+        }
+    }
+    if !done { answer = "max steps reached without a final answer" }
+    answer
+}

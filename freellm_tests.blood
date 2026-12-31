@@ -1,0 +1,73 @@
+namespace flm_harness
+
+priv fn test_config() -> Config fails { std.json.Bad } {
+    parse_config(r#"{"provider":"freellmapi","name":"FreeLLMAPI","baseURL":"https://freellmapi.ygg/v1","modelsAPI":"http://stub.test/v1/models","envVar":"FREELLM_API_KEY","defaultModel":"auto"}"#)?
+}
+
+test "fetch_models reads and classifies models from a stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get(
+            "/v1/models",
+            200,
+            r#"{"data":[{"id":"auto"},{"id":"qwen-3.8-27b","execution_status":"ready","supported_parameters":["tools","tool_choice"]},{"id":"tiny","execution_status":"ready","supported_parameters":["temperature"]},{"id":"flagged","supports_tools":true}]}"#,
+        )
+        let cfg = test_config()?
+        let list = fetch_models(cfg, "test-key")?
+        assert list.data.len() == 4
+        assert list.data[0].id == "auto"
+        assert model_has_tools(list.data[1])
+        assert !model_has_tools(list.data[2])
+        assert model_has_tools(list.data[3])
+    }
+}
+
+test "chat_once decodes a completion from a stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"id":"x","model":"served/model","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"hola"}}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}"#,
+        )
+        let cfg = test_config()?
+        let out = chat_once(cfg, "test-key", "auto", "di hola")?
+        assert out.content == "hola"
+        assert out.served_model == "served/model"
+    }
+}
+
+test "stream chunks decode content deltas and usage" {
+    let delta = std.json.decode<StreamChunk>(r#"{"model":"m/x","choices":[{"delta":{"content":"ho"},"finish_reason":null}]}"#)?
+    let dc = delta.choices ?? []
+    assert dc.len() == 1
+    match dc[0].delta {
+        .Some(d) => {
+            let text = d.content ?? ""
+            assert text == "ho"
+        }
+        .None => assert false
+    }
+    let usage_only = std.json.decode<StreamChunk>(r#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}"#)?
+    let uc = usage_only.choices ?? []
+    assert uc.len() == 0
+    match usage_only.usage {
+        .Some(u) => assert (u.total_tokens ?? 0) == 12
+        .None => assert false
+    }
+}
+
+test "stream_complete assembles text and streamed tool calls" {
+    provide { http.Client.Stub(.empty()) } {
+        let sse = "data: {\"model\":\"m/x\",\"choices\":[{\"delta\":{\"content\":\"hola \"}}]}\n\ndata: {\"model\":\"m/x\",\"choices\":[{\"delta\":{\"content\":\"mundo\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"a\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n"
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200, sse)
+        let cfg = test_config()?
+        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some("x"), tool_calls: .None, tool_call_id: .None }]
+        let out = stream_complete(cfg, "k", "auto", msgs, .Some(tool_specs()), .None, { _t => () })?
+        assert out.content == "hola mundo"
+        assert out.tool_calls.len() == 1
+        assert out.tool_calls[0].id == "call_1"
+        assert out.tool_calls[0].kind == .Some("function")
+        assert out.tool_calls[0].function.name == "read_file"
+        assert out.tool_calls[0].function.arguments == r#"{"path":"a"}"#
+        assert out.served_model == "m/x"
+    }
+}

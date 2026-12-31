@@ -1,0 +1,56 @@
+namespace flm_harness
+
+test "blood pool ripples and shades within the blood ramp" {
+    let liq = Liquid.new(8u64, 16u64)
+    let center: u64 = liq.at(8u64, 8u64)
+    assert liq.height[center] == 0.0
+    liq.splash(8.5, 8.5, 0.2, 2.0)
+    assert liq.vel[center] > 0.0
+    liq.step()
+    assert liq.height[center] > 0.0
+    liq.ambient()
+    liq.step()
+    assert liq.tick == 2u64
+    let out: Vec<u8> = Vec.new()
+    liq.shade_indices(mut out)
+    assert out.len() == 16u64 * 8u64 * 2u64
+    let lo: u8 = 255u8
+    let hi: u8 = 0u8
+    for i in 0..out.len() {
+        let v: u8 = out[i]
+        if v < lo {
+            lo = v
+        }
+        if v > hi {
+            hi = v
+        }
+    }
+    assert hi.to_u64() < liq.ramp.len()
+    assert hi > lo
+}
+
+test "blood pool drips fire after the initial tick window" {
+    let liq = Liquid.new(6u64, 12u64)
+    assert liq.next_drip == 40u64
+    for _f in 0..45u64 {
+        liq.ambient()
+        liq.step()
+    }
+    assert liq.tick == 45u64
+    assert liq.next_drip > 40u64
+}
+
+test "intro logo masks fit their 38 and 8 bit widths" {
+    for i in 0..8u64 {
+        let w: u64 = WORD_MASK[i]
+        assert w != 0u64
+        assert (w >> 38u64) == 0u64
+        let d: u64 = DROP_MASK[i]
+        assert d != 0u64
+        assert (d >> 8u64) == 0u64
+    }
+    assert (WORD_MASK[0] & 0x3FFu64) == 0x3FFu64
+    assert (DROP_MASK[7] & 0x18u64) == 0x18u64
+    assert DROP_COLORS.len() == 8u64
+    assert WORD_COLORS.len() == 8u64
+}

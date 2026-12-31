@@ -1,0 +1,37 @@
+namespace flm_harness
+
+test "tool specs encode raw json schemas" {
+    let encoded = std.json.encode(tool_specs())
+    assert encoded.contains(r#""parameters":{"type":"object""#)
+    assert encoded.contains(r#""type":"function""#)
+}
+
+test "complete decodes streamed-style tool calls from a stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"model":"m","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+        )
+        let cfg = test_config()?
+        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some("x"), tool_calls: .None, tool_call_id: .None }]
+        let out = complete(cfg, "k", "auto", msgs, .Some(tool_specs()), .None)?
+        assert out.tool_calls.len() == 1
+        assert out.tool_calls[0].function.name == "read_file"
+        assert out.tool_calls[0].function.arguments == r#"{"path":"a"}"#
+        assert out.content.len() == 0
+    }
+}
+
+test "dispatch_tool reads and writes files on MemFs" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let wrote = dispatch_tool("write_file", r#"{"path":"/note.txt","content":"hola"}"#, allow)
+        assert wrote.starts_with("wrote")
+        let read = dispatch_tool("read_file", r#"{"path":"/note.txt"}"#, deny)
+        assert read == "hola"
+        let denied = dispatch_tool("write_file", r#"{"path":"/note.txt","content":"x"}"#, deny)
+        assert denied.starts_with("error:")
+    }
+}

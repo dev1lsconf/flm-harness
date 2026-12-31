@@ -1,0 +1,166 @@
+namespace flm_harness
+
+@derive(std.Json, Eq, Show)
+pub struct ReadArgs { path: str }
+
+@derive(std.Json, Eq, Show)
+pub struct ListArgs { path: str }
+
+@derive(std.Json, Eq, Show)
+pub struct WriteArgs { path: str, content: str }
+
+@derive(std.Json, Eq, Show)
+pub struct ShellArgs { command: str }
+
+pub fn tool_specs() -> Vec<ToolSpec> {
+    [
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "read_file"
+                description: "Read a UTF-8 text file from disk."
+                parameters: r#"{"type":"object","properties":{"path":{"type":"string","description":"file path"}},"required":["path"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "list_dir"
+                description: "List entry names of a directory."
+                parameters: r#"{"type":"object","properties":{"path":{"type":"string","description":"directory path"}},"required":["path"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "write_file"
+                description: "Write a UTF-8 text file, replacing any existing content."
+                parameters: r#"{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "run_command"
+                description: "Run a shell command and return its exit status, stdout and stderr."
+                parameters: r#"{"type":"object","properties":{"command":{"type":"string","description":"shell command line"}},"required":["command"]}"#
+            }
+        },
+    ]
+}
+
+pub fn preview(text: str) -> str {
+    let limit: u64 = 200u64
+    if text.len() > limit {
+        let cut = text.floor_char_boundary(limit)
+        "${text[0..cut]}..."
+    } else {
+        text.clone()
+    }
+}
+
+priv fn clip(text: str) -> str {
+    let limit: u64 = 24_000u64
+    if text.len() > limit {
+        let cut = text.floor_char_boundary(limit)
+        "${text[0..cut]}\n[truncated $cut of ${text.len()} bytes]"
+    } else {
+        text.clone()
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct ToolPolicy {
+    write: bool
+    shell: bool
+}
+
+pub fn dispatch_tool(name: str, arguments: str, policy: ToolPolicy) -> str needs { std.sys.Fs, std.sys.Process } {
+    match name {
+        "read_file" => tool_read_file(arguments)
+        "list_dir" => tool_list_dir(arguments)
+        "write_file" => if policy.write {
+            tool_write_file(arguments)
+        } else {
+            "error: write_file is disabled; pass --write to allow it"
+        }
+        "run_command" => if policy.shell {
+            tool_run_command(arguments)
+        } else {
+            "error: run_command is disabled; pass --shell to allow it"
+        }
+        _ => "error: unknown tool $name"
+    }
+}
+
+priv fn tool_read_file(arguments: str) -> str needs { std.sys.Fs } {
+    let args = std.json.decode<ReadArgs>(arguments) ?? ReadArgs { path: "" }
+    if args.path.len() == 0 { return "error: missing path argument" }
+    let text = std.sys.Fs.read_text(args.path) catch {
+        std.sys.IoError { path, .. } => "error: cannot read $path"
+        std.Malformed { .. } => "error: file is not valid UTF-8"
+    }
+    clip(text)
+}
+
+priv fn tool_list_dir(arguments: str) -> str needs { std.sys.Fs } {
+    let args = std.json.decode<ListArgs>(arguments) ?? ListArgs { path: "" }
+    let dir = if args.path.len() == 0 { "." } else { args.path }
+    let got: Result<Vec<std.sys.DirEntry>, str> = try { .Ok(std.sys.Fs.list(dir)?) } catch {
+        std.sys.IoError { path, .. } => .Err("error: cannot list $path")
+    }
+    match got {
+        .Err(msg) => msg
+        .Ok(entries) => {
+            let names: Vec<str> = []
+            for e in entries {
+                names.push(e.name.clone())
+            }
+            std.text.join(names, "\n")
+        }
+    }
+}
+
+priv fn tool_write_file(arguments: str) -> str needs { std.sys.Fs } {
+    let args = std.json.decode<WriteArgs>(arguments) ?? WriteArgs { path: "", content: "" }
+    if args.path.len() == 0 { return "error: missing path argument" }
+    let got: Result<(), str> = try {
+        std.sys.Fs.write_atomic(args.path, std.bytes.of_str(args.content))? 
+        .Ok(())
+    } catch {
+        std.sys.IoError { path, .. } => .Err("error: cannot write $path")
+    }
+    match got {
+        .Err(msg) => msg
+        .Ok(()) => "wrote ${args.content.len()} bytes to ${args.path}"
+    }
+}
+
+priv fn tool_run_command(arguments: str) -> str needs { std.sys.Process } {
+    let args = std.json.decode<ShellArgs>(arguments) ?? ShellArgs { command: "" }
+    if args.command.len() == 0 { return "error: missing command argument" }
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push(args.command)
+    let got: Result<std.sys.Output, str> = try {
+        .Ok(std.sys.Process.run(cmd)?)
+    } catch {
+        std.sys.Nonzero { output } => .Ok(output)
+        std.sys.IoError { path, .. } => .Err("error: could not run command: $path")
+    }
+    match got {
+        .Err(msg) => msg
+        .Ok(output) => {
+            let status_text = match output.status {
+                .Code { code } => "exit $code"
+                .Signal { number } => "signal $number"
+                .Unknown => "unknown"
+            }
+            let text = ""
+            text.push("status: $status_text\n")
+            if output.stdout.len() > 0 { text.push("stdout:\n${clip(output.stdout)}\n") }
+            if output.stderr.len() > 0 { text.push("stderr:\n${clip(output.stderr)}\n") }
+            text
+        }
+    }
+}

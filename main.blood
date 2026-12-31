@@ -1,0 +1,171 @@
+namespace flm_harness
+
+priv fn out(text: str) needs { std.sys.Stdio } fails { FlmError } {
+    std.sys.Stdio.write_out(text) catch {
+        std.sys.IoError { path, .. } => fail FlmError.Io { detail: "stdout: $path" }
+    }
+}
+
+priv fn usage() needs { std.sys.Stdio } fails { FlmError } {
+    out("flm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui                             alias de la TUI\n  models                          list models from freellmapi\n  chat [--model M] [--stream] <text>   chat completion via freellmapi\n  agent [--model M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop via freellmapi\n")?
+}
+
+fn cmd_models() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } fails { FlmError } {
+    let cfg = load_config()?
+    let key = load_api_key(cfg)?
+    let list = fetch_models(cfg, key)?
+    let total = list.data.len()
+    let ready: u64 = 0
+    let ready_tools: u64 = 0
+    let ids: Vec<str> = []
+    for m in list.data {
+        let is_ready = match m.execution_status { .Some(s) => s == "ready", .None => false }
+        if is_ready {
+            ready += 1
+            if model_has_tools(m) {
+                ready_tools += 1
+                if ids.len() < 15 { ids.push(m.id.clone()) }
+            }
+        }
+    }
+    out("total: $total  ready: $ready  ready+tools: $ready_tools\n")?
+    out("sample ready+tools: ${std.text.join(ids, ", ")}\n")?
+    0
+}
+
+fn cmd_chat() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } fails { FlmError } {
+    let cfg = load_config()?
+    let model = cfg.defaultModel.clone()
+    let stream_mode: bool = false
+    let parts: Vec<str> = []
+    loop (i: u64 = 1) {
+        let arg = std.sys.Env.arg(i) ?? ""
+        if arg.len() == 0 { break }
+        if arg == "--model" {
+            let next = std.sys.Env.arg(i + 1) ?? ""
+            if next.len() == 0 {
+                std.sys.Stdio.eprintln("--model needs a value")
+                return 2
+            }
+            model = next
+            continue(i + 2)
+        }
+        if arg == "--stream" {
+            stream_mode = true
+            continue(i + 1)
+        }
+        parts.push(arg)
+        continue(i + 1)
+    }
+    if parts.len() == 0 {
+        usage()?
+        return 2
+    }
+    let prompt = std.text.join(parts, " ")
+    let key = load_api_key(cfg)?
+    if stream_mode {
+        let result = chat_stream(cfg, key, model.clone(), prompt.clone(), { text => std.sys.Stdio.write_out(text) ?? () })?
+        out("\n")?
+        std.sys.Stdio.eprintln("routed-via: ${result.routed_via} | served-model: ${result.served_model} | request-id: ${result.request_id} | asked: $model")
+        0
+    } else {
+        let result = chat_once(cfg, key, model.clone(), prompt.clone())?
+        out("${result.content}\n")?
+        std.sys.Stdio.eprintln("routed-via: ${result.routed_via} | served-model: ${result.served_model} | request-id: ${result.request_id} | asked: $model")
+        0
+    }
+}
+
+fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, http.Client } fails { FlmError } {
+    let cfg = load_config()?
+    let model = cfg.defaultModel.clone()
+    let max_steps: u64 = 8u64
+    let allow_write: bool = false
+    let allow_shell: bool = false
+    let parts: Vec<str> = []
+    loop (i: u64 = 1) {
+        let arg = std.sys.Env.arg(i) ?? ""
+        if arg.len() == 0 { break }
+        if arg == "--model" {
+            let next = std.sys.Env.arg(i + 1) ?? ""
+            if next.len() == 0 {
+                std.sys.Stdio.eprintln("--model needs a value")
+                return 2
+            }
+            model = next
+            continue(i + 2)
+        }
+        if arg == "--max-steps" {
+            let next = std.sys.Env.arg(i + 1) ?? ""
+            max_steps = std.num.parse_u64(next) ?? max_steps
+            continue(i + 2)
+        }
+        if arg == "--write" {
+            allow_write = true
+            continue(i + 1)
+        }
+        if arg == "--shell" {
+            allow_shell = true
+            continue(i + 1)
+        }
+        parts.push(arg)
+        continue(i + 1)
+    }
+    if parts.len() == 0 {
+        usage()?
+        return 2
+    }
+    let prompt = std.text.join(parts, " ")
+    let key = load_api_key(cfg)?
+    std.sys.Stdio.eprintln("model: $model | write: $allow_write | shell: $allow_shell | max-steps: $max_steps")
+    let answer = agent_run(cfg, key, model, max_steps, ToolPolicy { write: allow_write, shell: allow_shell }, prompt)?
+    out("${answer}\n")?
+    0
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
+    let cmd = std.sys.Env.arg(0) ?? ""
+    match cmd {
+        "" | "tui" => run_tui()?
+        "models" => cmd_models()?
+        "chat" => cmd_chat()?
+        "agent" => cmd_agent()?
+        "help" | "--help" | "-h" => { usage()?; 2 }
+        _ => {
+            std.sys.Stdio.eprintln("unknown command: $cmd")
+            usage()?
+            2
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.tasks.PoolTasks,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        http.DnsLookup,
+        tls.Unaudited,
+        http.tls.Live,
+        http.Client.Reactor(http.ClientReactorConfig.default().with_allow_private_ips(true)),
+        http.Client.Retry(http.RetryConfig.backoff(http.BackoffOptions {
+            attempts: 4u64
+            base_ms: 250u64
+            max_delay_ms: 4_000u64
+            deadline_ms: .Some(120_000u64)
+            retry_non_idempotent: true
+            max_retry_after_ms: 5_000u64
+        }))
+    } {
+        try { run()? } catch {
+            e => {
+                std.sys.Stdio.eprintln("flm: $e")
+                1
+            }
+        }
+    }
+}

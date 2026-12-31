@@ -1,0 +1,303 @@
+namespace flm_harness
+
+// Blood pool simulation adapted from scaryrawr/lolblood (bloodcat), MIT License.
+// Copyright (c) 2026 Mike Wallio.
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+const WAVE_C2: f64 = 0.16
+const VEL_DAMP: f64 = 0.98
+const HEIGHT_DAMP: f64 = 0.999
+const VISCOSITY: f64 = 0.03
+const AMBIENT_SPLASHES: u64 = 2
+const AMBIENT_AMP: f64 = 0.0025
+const AMBIENT_SIGMA: f64 = 2.2
+const DRIP_AMP: f64 = 0.05
+const DRIP_SIGMA: f64 = 1.1
+const DRIP_MIN: u64 = 70
+const DRIP_SPAN: u64 = 130
+
+const SHADE_SLOPE: f64 = 12.0
+const SHADE_SOFT: f64 = 1.5
+const SHADE_TILT: f64 = 1.0
+const SHADE_TONE: f64 = 1.0
+const SHADE_HEIGHT: f64 = 0.18
+const SHADE_HEIGHT_SCALE: f64 = 3.0
+const SHADE_GLINT: f64 = 0.3
+const SHADE_VIGNETTE: f64 = 0.14
+const RAMP_STEPS: u64 = 64
+const SHADE_HOLD: f64 = 0.8
+
+const LIGHT_X: f64 = -0.4511
+const LIGHT_Y: f64 = -0.5514
+const LIGHT_Z: f64 = 0.7017
+const HALF_X: f64 = -0.2445
+const HALF_Y: f64 = -0.2989
+const HALF_Z: f64 = 0.9225
+
+pub struct Liquid {
+    pub w: u64
+    pub h: u64
+    pub stride: u64
+    pub height: Vec<f64>
+    pub vel: Vec<f64>
+    pub next: Vec<f64>
+    pub ramp: Vec<u32>
+    pub vignette: Vec<f64>
+    pub hold: Vec<u8>
+    pub rain_acc: f64
+    pub tick: u64
+    pub next_drip: u64
+    pub rng: u64
+}
+
+priv fn zeros(n: u64) -> Vec<f64> {
+    let v: Vec<f64> = Vec.with_capacity(n)
+    for _z in 0..n {
+        v.push(0.0)
+    }
+    v
+}
+
+fn pack_rgb(r: u32, g: u32, b: u32) -> u32 {
+    (r << 16) | (g << 8) | b
+}
+
+fn channel(v: f64) -> u32 {
+    if v <= 0.0 {
+        0
+    } else if v >= 255.0 {
+        255
+    } else {
+        v.to_u32()
+    }
+}
+
+priv fn blood_ramp() -> Vec<u32> {
+    let pos: Vec<f64> = [0.0, 0.2, 0.4, 0.55, 0.72, 0.88, 0.96, 1.0]
+    let red: Vec<f64> = [0.0, 20.0, 48.0, 78.0, 122.0, 176.0, 222.0, 250.0]
+    let grn: Vec<f64> = [0.0, 1.0, 3.0, 6.0, 10.0, 20.0, 44.0, 100.0]
+    let blu: Vec<f64> = [0.0, 3.0, 6.0, 9.0, 12.0, 20.0, 38.0, 88.0]
+    let out: Vec<u32> = Vec.with_capacity(RAMP_STEPS)
+    let last: f64 = (RAMP_STEPS - 1u64).to_f64()
+    for i in 0..RAMP_STEPS {
+        let t: f64 = i.to_f64() / last
+        let s: u64 = 0
+        while s + 2u64 < pos.len() && t > pos[s + 1u64] {
+            s += 1u64
+        }
+        let span: f64 = pos[s + 1u64] - pos[s]
+        let f: f64 = if span > 0.0 { (t - pos[s]) / span } else { 0.0 }
+        let r: f64 = red[s] + (red[s + 1u64] - red[s]) * f
+        let g: f64 = grn[s] + (grn[s + 1u64] - grn[s]) * f
+        let b: f64 = blu[s] + (blu[s + 1u64] - blu[s]) * f
+        out.push(pack_rgb(channel(r), channel(g), channel(b)))
+    }
+    out
+}
+
+pub fn Liquid.new(rows: u64, cols: u64) -> Liquid {
+    let w: u64 = cols
+    let h: u64 = rows * 2u64
+    let stride: u64 = w + 2u64
+    let n: u64 = stride * (h + 2u64)
+    let vignette: Vec<f64> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        let vy: f64 = (y.to_f64() + 0.5 - h.to_f64() / 2.0) / (h.to_f64() / 2.0)
+        for x in 0..w {
+            let vx: f64 = (x.to_f64() + 0.5 - w.to_f64() / 2.0) / (w.to_f64() / 2.0)
+            vignette.push(SHADE_VIGNETTE * (0.6 * vx * vx + 0.8 * vy * vy))
+        }
+    }
+    let held: Vec<u8> = Vec.with_capacity(w * h)
+    for _px in 0..(w * h) {
+        held.push(0u8)
+    }
+    Liquid {
+        w: w
+        h: h
+        stride: stride
+        height: zeros(n)
+        vel: zeros(n)
+        next: zeros(n)
+        ramp: blood_ramp()
+        vignette: vignette
+        hold: held
+        rain_acc: 0.0
+        tick: 0u64
+        next_drip: 40u64
+        rng: 0x9E3779B97F4A7C15u64
+    }
+}
+
+pub fn Liquid.rand(mut l: Liquid) -> f64 {
+    let x: u64 = l.rng
+    x = x ^ (x << 13u64)
+    x = x ^ (x >> 7u64)
+    x = x ^ (x << 17u64)
+    l.rng = x
+    (x >> 11u64).to_f64() / 9007199254740992.0
+}
+
+pub fn Liquid.at(l: Liquid, x: u64, y: u64) -> u64 {
+    (y + 1u64) * l.stride + x + 1u64
+}
+
+pub fn Liquid.splash(mut l: Liquid, x: f64, y: f64, amp: f64, sigma: f64) {
+    let reach: f64 = 3.0 * sigma
+    let x_lo: f64 = std.f64.ceil(x - reach - 0.5)
+    let x_hi: f64 = std.f64.floor(x + reach - 0.5)
+    let y_lo: f64 = std.f64.ceil(y - reach - 0.5)
+    let y_hi: f64 = std.f64.floor(y + reach - 0.5)
+    let max_x: f64 = l.w.to_f64() - 1.0
+    let max_y: f64 = l.h.to_f64() - 1.0
+    if x_hi < 0.0 || y_hi < 0.0 || x_lo > max_x || y_lo > max_y {
+        return
+    }
+    let x0: u64 = if x_lo < 0.0 { 0u64 } else { x_lo.to_u64() }
+    let y0: u64 = if y_lo < 0.0 { 0u64 } else { y_lo.to_u64() }
+    let x1: u64 = if x_hi > max_x { l.w - 1u64 } else { x_hi.to_u64() }
+    let y1: u64 = if y_hi > max_y { l.h - 1u64 } else { y_hi.to_u64() }
+    let inv: f64 = 1.0 / (2.0 * sigma * sigma)
+    for yi in y0..=y1 {
+        let dy: f64 = yi.to_f64() + 0.5 - y
+        for xi in x0..=x1 {
+            let dx: f64 = xi.to_f64() + 0.5 - x
+            let idx: u64 = l.at(xi, yi)
+            l.vel[idx] += amp * std.f64.exp(0.0 - (dx * dx + dy * dy) * inv)
+        }
+    }
+}
+
+priv fn Liquid.mirror(mut l: Liquid) {
+    let stride: u64 = l.stride
+    let w: u64 = l.w
+    let h: u64 = l.h
+    for y in 1u64..(h + 1u64) {
+        let row: u64 = y * stride
+        l.height[row] = l.height[row + 1u64]
+        l.height[row + w + 1u64] = l.height[row + w]
+        l.vel[row] = l.vel[row + 1u64]
+        l.vel[row + w + 1u64] = l.vel[row + w]
+    }
+    let last: u64 = (h + 1u64) * stride
+    for x in 0..stride {
+        l.height[x] = l.height[stride + x]
+        l.height[last + x] = l.height[h * stride + x]
+        l.vel[x] = l.vel[stride + x]
+        l.vel[last + x] = l.vel[h * stride + x]
+    }
+}
+
+pub fn Liquid.step(mut l: Liquid) {
+    let stride: u64 = l.stride
+    let w: u64 = l.w
+    let h: u64 = l.h
+    l.mirror()
+    let sum_v: f64 = 0.0
+    for y in 1u64..(h + 1u64) {
+        let row: u64 = y * stride
+        for x in 1u64..(w + 1u64) {
+            let i: u64 = row + x
+            let hc: f64 = l.height[i]
+            let vc: f64 = l.vel[i]
+            let lap_h: f64 = l.height[i - 1u64] + l.height[i + 1u64] + l.height[i - stride] + l.height[i + stride] - 4.0 * hc
+            let lap_v: f64 = l.vel[i - 1u64] + l.vel[i + 1u64] + l.vel[i - stride] + l.vel[i + stride] - 4.0 * vc
+            let nv: f64 = (vc + WAVE_C2 * lap_h + VISCOSITY * lap_v) * VEL_DAMP
+            l.next[i] = nv
+            sum_v += nv
+        }
+    }
+    let mean_v: f64 = sum_v / (w * h).to_f64()
+    for y in 1u64..(h + 1u64) {
+        let row: u64 = y * stride
+        for x in 1u64..(w + 1u64) {
+            let i: u64 = row + x
+            let nv: f64 = l.next[i] - mean_v
+            l.vel[i] = nv
+            l.height[i] = (l.height[i] + nv) * HEIGHT_DAMP
+        }
+    }
+    l.mirror()
+    l.tick += 1u64
+}
+
+pub fn Liquid.ambient(mut l: Liquid) {
+    l.rain_acc += 1.0
+    let rain_count: u64 = l.rain_acc.to_u64()
+    l.rain_acc -= rain_count.to_f64()
+    let splashes: u64 = AMBIENT_SPLASHES * rain_count
+    for _s in 0..splashes {
+        let x: f64 = l.rand() * l.w.to_f64()
+        let y: f64 = l.rand() * l.h.to_f64()
+        let amp: f64 = AMBIENT_AMP * (0.5 + l.rand())
+        l.splash(x, y, amp, AMBIENT_SIGMA)
+    }
+    if l.tick >= l.next_drip {
+        let x: f64 = l.rand() * l.w.to_f64()
+        let y: f64 = l.rand() * l.h.to_f64()
+        l.splash(x, y, DRIP_AMP, DRIP_SIGMA)
+        let base: u64 = DRIP_MIN + (l.rand() * DRIP_SPAN.to_f64()).to_u64()
+        l.next_drip = l.tick + base
+    }
+}
+
+priv fn fast_tanh(x: f64) -> f64 {
+    if std.f64.abs(x) < 0.25 {
+        let x2: f64 = x * x
+        return x * (1.0 + x2 * (-1.0 / 3.0 + x2 * (2.0 / 15.0 + x2 * (-17.0 / 315.0 + x2 * (62.0 / 2835.0)))))
+    }
+    std.f64.tanh(x)
+}
+
+priv fn slope_response(u: f64) -> f64 {
+    if u == 0.0 {
+        return 0.0
+    }
+    let a: f64 = std.f64.abs(u) * SHADE_SOFT
+    fast_tanh(u) * (if a < 1.0 { a } else { 1.0 })
+}
+
+pub fn Liquid.shade_indices(mut l: Liquid, mut out: Vec<u8>) {
+    out.clear()
+    let stride: u64 = l.stride
+    let flat_diffuse: f64 = LIGHT_Z
+    let glint_span: f64 = 1.0 - HALF_Z
+    let top: f64 = (l.ramp.len() - 1u64).to_f64()
+    for y in 0..l.h {
+        for x in 0..l.w {
+            let i: u64 = (y + 1u64) * stride + x + 1u64
+            let gx: f64 = (l.height[i + 1u64] - l.height[i - 1u64]) * 0.5
+            let gy: f64 = (l.height[i + stride] - l.height[i - stride]) * 0.5
+            let nx: f64 = 0.0 - SHADE_TILT * slope_response(SHADE_SLOPE * gx)
+            let ny: f64 = 0.0 - SHADE_TILT * slope_response(SHADE_SLOPE * gy)
+            let inv: f64 = 1.0 / std.f64.sqrt(nx * nx + ny * ny + 1.0)
+            let diffuse: f64 = std.f64.max(0.0, (nx * LIGHT_X + ny * LIGHT_Y + LIGHT_Z) * inv) / flat_diffuse
+            let toward: f64 = std.f64.max(0.0, (nx * HALF_X + ny * HALF_Y + HALF_Z) * inv)
+            let glint_lin: f64 = std.f64.clamp((toward - HALF_Z) / glint_span, 0.0, 1.0)
+            let glint: f64 = glint_lin * glint_lin * glint_lin
+            let hh: f64 = l.height[i]
+            let height_response: f64 = if hh == 0.0 { 0.0 } else { fast_tanh(hh * SHADE_HEIGHT_SCALE) }
+            let at: u64 = y * l.w + x
+            let tone: f64 = 0.5 + SHADE_TONE * (diffuse - 1.0) + SHADE_HEIGHT * height_response + SHADE_GLINT * glint - l.vignette[at]
+            let want: f64 = std.f64.clamp(tone, 0.0, 1.0) * top
+            let had: u64 = l.hold[at].to_u64()
+            let step: u64 = if std.f64.abs(want - had.to_f64()) < SHADE_HOLD { had } else { (want + 0.5).to_u64() }
+            l.hold[at] = step.to_u8()
+            out.push(l.hold[at])
+        }
+    }
+}
