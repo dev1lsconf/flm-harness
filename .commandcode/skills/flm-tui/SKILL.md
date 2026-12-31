@@ -5,16 +5,22 @@ description: Modify or extend the flm-harness terminal UI in Blood — screens, 
 
 # flm-tui — official UI skill
 
-Work on the full-screen TUI (`tui_app.blood`) keeping the minimal Codex/Claude Code aesthetic and
-Blood identity.
+Work on the full-screen TUI (`tui_app.blood`) keeping the minimal Codex/Claude Code aesthetic,
+oh-my-pi-like structured responses and Blood identity.
 
 ## Mental model
 
 - `TuiState` is the single state; `update(mut s, TuiMsg) -> tui.Action` is the reducer.
+  `TranscriptEntry.meta` (default `""`) holds the turn footer (`◷ 2.7s · 908 tok · via p/m`).
 - `build_display(s, cols) -> Vec<DisplayLine>` produces plain `body` (for tests) + `spans:
-  Vec<StyledSpan>` (`kind` semantic).
-- `draw(mut s, mut View<TuiMsg>)` declares the layout; `span_style`, `prefix_style`, `body_style`
-  map semantic kinds to `tui.Style`.
+  Vec<StyledSpan>` (`kind` semantic). Roles render as: user bubble (`you_pad` + `you`), assistant
+  markdown, tool cards (`build_tool_card`), error cards (`build_error_card`), system lines.
+- `render_markdown(text, style, body_cols, line_w)` renders bold markdown: H1 pill + `━` rule,
+  H2/H3 color bars, lists `●`/`▸`, em/strike/links/code, code fences as `┌─ lang`/`└` cards,
+  `diff`/`patch` fences, GFM tables (`build_table`) and `▌` blockquotes.
+- `draw(mut s, mut View<TuiMsg>)` declares the layout; `span_style`, `prefix_style`, `body_style`,
+  `line_bg` map semantic kinds to `tui.Style` / row background. Header/statusline use padded spans
+  (`v.badge` cannot be used inside `v.rich`).
 - `handle_event` routes keys per screen; worker + ticker emit `TuiMsg` via `emit(sink, waker, ...)`.
 - `ticker_loop` sends `TuiMsg.Tick` every 80 ms; `update(.Tick)` must return `Redraw` **only** when
   busy or loading models.
@@ -22,15 +28,17 @@ Blood identity.
 ## Invariants
 
 - No `you`/`me` role labels anywhere in the transcript or UI.
-- Never render the string `FreeLLMAPI` in header/title; use `flm / <screen>` and `via <routed>`.
+- Never render the string `FreeLLMAPI` in header/title; header pills are ` flm ` + ` CHAT ` and
+  ` via <routed>`.
 - No persistent help line in Chat (the user removed it deliberately).
 - Palette (`rose()`): base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`,
   text `#FAFAFA`, subtext `#A1A1AA`, overlay `#71717A`, accent Blood `#DC1F3A`, accent_dim
-  `#5A1520`, error `#FF4057`, success `#4ADE80`, warning `#FBBF24`, border `#27272A`,
-  border_focus `#52525B`. Keep the single blood accent.
-- Layout formulas: Chat transcript `view_h = rows - 10`; Models `body_h = rows - 5`; modal card
-  grid `body_cols = cols - 6`; code lines prefix `  │ ` (4 cols) still fit because `4 + (cols-6)
-  = cols - 2 = content width`.
+  `#5A1520`, error `#FF4057`, success `#4ADE80`, warning `#FBBF24`, link `#7DD3FC`, border
+  `#27272A`, border_focus `#52525B`. Keep the single blood accent.
+- Layout formulas: `line_w = cols - 8` (transcript interior), `body_cols = line_w - 4 = cols - 12`
+  for the 4-col tool/code prefix, tool card content `body_cols - 2`, user bubble wrap
+  `body_cols + 2`; Chat transcript `view_h = rows - 10`; Models `body_h = rows - 5`; Home modal
+  card `cols - 6` content.
 - Tool policy (`write_file`, `run_command`) stays OFF by default.
 - No comments in code unless attribution or non-obvious invariant.
 
@@ -40,7 +48,13 @@ Blood identity.
 - **New key**: add branch in `handle_*_keys`; use `tui.matches_chord(tui.chord(...), ev)`; add test
   with `terminal.Event.Key`.
 - **New markdown style**: emit `StyledSpan { text, kind }`, add arm in `span_style()`; update
-  `render_markdown()` rules (headings, lists, fences, quotes, `---`, inline `.parse_inline`).
+  `render_markdown()`/`emit_heading()`/`emit_code_top()`/`build_table()` rules; keep block widths at
+  `line_w` / `body_cols` and add tests for plain `body` + span `kind`.
+- **New card/badge**: edge rows use `kind: "card_edge"` (prefix `""`, spans span `line_w`), body
+  rows prefix `"│ "`; badges are padded spans with explicit `background` (never `v.badge` inside
+  `v.rich`). `build_tool_card` and `build_error_card` are the templates.
+- **Footer per turn**: set `TranscriptEntry.meta` in `update(TurnDone)` via `turn_meta()`; render
+  with `kind: "meta"` under the assistant entry.
 - **New screen**: extend `enum Screen`, label in `draw` header match, add draw + key handler; keep
   `tui.TestApp` headless draw test green.
 - **Models picker**: selected row uses `tui.TextOptions { width: .Fill, background: c.select_bg }`.

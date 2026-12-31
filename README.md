@@ -119,29 +119,45 @@ Comandos desconocidos no se envían al modelo: generan una nota local.
 
 ### Render del chat
 
-- **Markdown**: headings (`#`…`####`), listas `-`/`*`/`+`/`1.` con sangría colgante, negrita
-  `**texto**`, código inline `` `x` `` y fences ```` ``` ```` con gutter `│` y fondo `surface`.
+- **Tipografía bold**: prosa, listas y encabezados se dibujan en peso bold (`#FAFAFA`) para
+  compensar la densidad del terminal; la jerarquía se agranda con pills, barras y reglas, no con
+  un tamaño de fuente interno (la fuente la controla el emulador).
+- **Markdown estructurado** (estilo oh-my-pi):
+  - H1 como pill `▌ Título` sobre `accent_dim` con regla `━`; H2 `▌` ámbar; H3+ `▸` / `·` peach.
+  - Listas `●` (nivel 0) y `▸` (anidadas) con sangría colgante; `**negrita**` en sangre,
+    `*énfasis*`, `~~tachado~~`, código inline con fondo `code_bg` y `[enlaces](url)` subrayados.
+  - Fences ```` ```lang ```` en tarjeta `┌─ lang ───` / `│` / `└───`; fences `diff`/`patch` con
+    `+` verde, `-` rojo, `@@` ámbar y cabeceras dim.
+  - Tablas GFM dibujadas con rejilla `┌┬┐` / `├┼┤` / `└┴┘`, cabeceras ámbar y alineación
+    `:---` / `---:` / `:---:`; celdas con wrap automático si la tabla no cabe.
+  - Blockquotes con barra `▌` y reglas horizontales `─`.
+- **Burbuja de prompt**: el mensaje del usuario va en una banda `select_bg` con padding vertical,
+  `❯` en acento y texto bold.
+- **Tool calls como tarjetas**: `╭─ ● Read(README.md) ───── ✓ done`, badge de estado
+  (`⠋ running` / `✓ done`), preview inline `  ⎿ …`, hint `… +N lines · ctrl+o to expand`; con
+  `ctrl+o` se expande a `  ⎿ ` / `    ` bajo el mismo borde `╰───`. Mientras corre, borde sangre y
+  spinner.
+- **Errores como tarjetas** `╭─ ✗ error ───` con borde y texto rojos.
+- **Footer de turno**: `◷ 2.7s · 908 tok · via p/m` debajo de la respuesta.
 - **Streaming**: bloque `⏺` en vivo con markdown parcial, cursor `▌` parpadeante y spinner en la
   statusline con verbo rotativo + tiempo transcurrido.
-- **Tool calls**: `⏺ Read(config.json)  ⎿ …`; mientras corre muestra spinner; al colapsar con varias
-  líneas añade `… +N lines · ctrl+o to expand`. `ctrl+o` muestra todo con prefijo `  ⎿ ` / `    `.
-- **Statusline**: `model · cwd · write/shell` a la izquierda; a la derecha `⠋ <verbo>…`,
-  `12.3k tok · 1.5s · ● ready` o `✗ error`.
+- **Chrome**: header con pills ` flm ` (sangre), ` CHAT ` y ` via …`; statusline con pill del
+  modelo, cwd bold, `write`/`shell` `ON` en ámbar, y `12.3k tok · 1.5s · ● ready`.
 - **Animaciones minimalistas**: ticker a ~12.5 fps solo mientras hay trabajo (`Tick` 80 ms), pulso
   sutil del borde del composer, cursor de streaming; sin redraws cuando está idle.
 - **Reglas de estilo**: sin etiquetas `you`/`me` en el transcript; sin la cadena "FreeLLMAPI" en
-  header/título (`flm / chat`, `via <routed>`); línea de ayuda persistente eliminada.
+  header/título; línea de ayuda persistente eliminada.
 
 ### Tipografía recomendada
 
-La TUI no puede cambiar la fuente del emulador. Claude Code recomienda **JetBrains Mono /
-JetBrainsMono Nerd Font 13–14 px** (VS Code `chat.fontSize: 14`, Ghostty `font-size = 14`);
-OpenCode tampoco fija fuente. Recomendado:
+La TUI no puede cambiar la fuente del emulador. Para que el texto se vea grande y grueso,
+recomendamos **JetBrainsMono Nerd Font 15–16 px** (la prosa y los encabezados ya se pintan en
+bold). OpenCode tampoco fija fuente. Recomendado:
 
 ```ini
 # Ghostty / kitty / Alacritty
 font-family = "JetBrainsMono Nerd Font"
-font-size   = 14
+font-size   = 16
 ```
 
 ## Arquitectura

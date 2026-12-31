@@ -172,54 +172,73 @@ statusline`.
 ### Renderer de chat (`build_display`)
 
 Cada `DisplayLine` lleva `prefix`, `body` (texto plano, útil para tests) y `spans: Vec<StyledSpan>`
-(`kind` semántico). Estilos resueltos en `span_style()` / `prefix_style()` / `body_style()`.
+(`kind` semántico). Estilos resueltos en `span_style()` / `prefix_style()` / `body_style()`;
+`line_bg()` elige el fondo de fila (`base`, `surface` para tarjetas/código/tablas, `select_bg`
+para la burbuja del usuario).
 
-Markdown soportado:
+Anchos: `line_w = cols - 8` (interior del transcript tras root `2×1` + transcript `2×2`) y
+`body_cols = line_w - 4 = cols - 12` para el prefijo máximo `  │ `/`  ⎿ ` (4 cols). Las tarjetas y
+edges se dibujan a `line_w`; el contenido de tool card a `body_cols - 2`.
 
-- **Headings** `#`–`####`: H1 acento Blood bold, H2 blanco bold, H3+ peach bold.
-- **Listas** `-`, `*`, `+`, `•`, `1.`: bullet `•` acento; sangría colgante con `spaces(indent)`;
-  wrap calculado sobre el ancho disponible menos indent.
-- **Inline**: `**bold**` y `` `code` `` (fondo `#1C1C1F`, fg `#F4D9DB`); marcadores sin cerrar se
-  muestran literales (streaming estable).
-- **Code fences** ```` ```lang ````: se omite la fence; cada línea se renderiza con prefijo
-  `  │ ` (fg `border_focus`), texto peach y fondo `surface`; soporta wrap de líneas largas.
-- **Blockquotes** `> `: barra `│ ` + texto italic subtext.
-- **HRegla** `---` / `***` / `___`: línea `─` muted.
+Markdown soportado (estilo oh-my-pi):
+
+- **Tipografía bold**: `text`, `you`, `assistant`, listas y celdas usan `#FAFAFA` + bold; la
+  jerarquía visual usa pills/barras/reglas, no tamaño de fuente.
+- **Headings** `#`–`####`: H1 pill `▌ Título` sobre `accent_dim` + regla `━`; H2 `▌` ámbar bold;
+  H3 `▸` y H4 `·` peach bold.
+- **Listas** `-`, `*`, `+`, `•`, `1.`: bullet `●` (nivel 0) o `▸` (anidadas) en acento; sangría
+  colgante; wrap sobre el ancho disponible menos indent.
+- **Inline**: `**bold**` acento sangre, `*em*` peach italic, `~~strike~~`, `` `code` `` con fondo
+  `code_bg` + bold, enlaces `[label](url)` subrayados (`link` + `link_url`); marcadores sin cerrar
+  se muestran literales (streaming estable).
+- **Code fences** ```` ```lang ````: tarjeta `┌─ lang ───` (badge `code_lang`), líneas con prefijo
+  `  │ ` y fondo `surface`, cierre `└───`; fences internos `diff`/`patch` clasifican cabeceras
+  (`diff_header`), hunks (`diff_hunk`), `+` (`diff_add`), `-` (`diff_del`) y notas.
+- **Tablas GFM**: `| a | b |` + separador `:---`/`---:`/`:---:` → rejilla `┌┬┐ / ├┼┤ / └┴┘` con
+  cabeceras ámbar (`table_head`), alineación por columna y wrap de celdas si no cabe
+  (`build_table`); si ni el mínimo cabe, se renderiza como texto.
+- **Blockquotes** `> `: barra `▌` + texto italic subtext.
+- **HR** `---` / `***` / `___`: línea `─` en `heading_rule`.
 - **Párrafos**: líneas en blanco colapsadas a un spacer interno.
 
-Tool calls:
+Bloques de transcript:
 
-- Header resumido por tool: `Read(path)`, `List(path)`, `Write(path, N bytes)`,
-  `Bash($ cmd)`, o `name(preview(args))`.
-- Colapsado: primera línea de output inline `  ⎿ <l1>`; si hay más de una línea, hint
-  `… +N lines · ctrl+o to expand`.
-- Expandido (`ctrl+o`): header `⏺ …` y output con `  ⎿ ` / `    `, tope 400 líneas + aviso de
-  truncado.
-- Running: última entry tool con `tool_running = true` usa glifo de spinner en el prefijo.
+- **Usuario**: burbuja a todo el ancho con `you_pad` arriba/abajo sobre `select_bg`, prefijo `❯ `
+  (continuación `  `) y texto bold; wrap a `body_cols + 2`.
+- **Assistant**: markdown con prefijo `⏺ ` y continuación `  `; al completar el turno, si
+  `TranscriptEntry.meta` no está vacío se añade `◷ 2.7s · 908 tok · via p/m` (`kind: "meta"`).
+- **Tool calls**: tarjeta `╭─ ● <header> ─── ✓ done ` con badge de estado (`status_done` teal o
+  `status_run` sangre + spinner), borde `card_border`/`card_border_run`; cuerpo `│ ` con preview
+  inline `  ⎿ <l1>` y hint `… +N lines · ctrl+o to expand`; expandido (`ctrl+o`) muestra hasta 400
+  líneas con `  ⎿ ` / `    `; cierre `╰───`. Si corre, `tool_running` pinta spinner y borde acento.
+- **Error**: tarjeta `╭─ ✗ error ───` con borde/texto rojos y cuerpo `│ `.
+- **Sistema/hint/result**: prefijo de rol (`· `, `  `), texto overlay/subtext.
 
 Streaming:
 
 - `pending` se renderiza como markdown en vivo con prefijo `⏺ ` y cursor `▌` que parpadea con
-  `(spin % 8) < 6`; el ancho de wrap reserva 1 celda para el cursor.
+  `(spin % 8) < 6`; el ancho de wrap reserva 1 celda para el cursor (`line_w - 1`).
 - Si no hay texto aún, se muestra `⠋ <verbo>…` (Pensando, Razonando, Trabajando, Componiendo,
-  Planificando, Revisando; cambia cada 24 ticks ≈ 1.9 s).
+  Planificando, Revisando; cambia cada 24 ticks ≈ 1.9 s) en acento bold.
 
 ### Layout y tokens
 
 - Root: `padding 2×1`, fondo `#09090B`; header, transcript, Models y statusline suman padding
   horizontal `2` para alinear `❯` (columna 5) con el interior del composer.
-- Header: `flm / <pantalla>` + `via <routed>` a la derecha; divider hairline.
+- Header: pills ` flm ` (fondo sangre), ` CHAT ` / ` MENU ` / ` MODELS ` (`select_bg`) y
+  ` via <routed> ` a la derecha; divider hairline.
 - Chat: transcript `justify: .End`, composer redondeado con padding `1×1` y borde que pulsa
-  (`#5A1520` ↔ `#52525B`) mientras `busy`; statusline.
+  (`#5A1520` ↔ `#52525B`) mientras `busy`; statusline con pill del modelo, cwd bold, `write`/
+  `shell` `ON` en ámbar y spinner/`● ready` a la derecha. Se inserta un spacer entre todos los
+  bloques del transcript.
 - Alturas: `view_h = rows - 10` en Chat (header 1 + divider 1 + composer 5 + status 1 + padding
   vertical 2); `draw_models` usa `rows - 5` y descuenta header/hint.
-- Wrap: `build_display` usa `body_cols = cols - 12` (root 2×2 + transcript 2×2 + prefijo máx. 4),
-  de modo que tool results y code fences con `  │ ` / `  ⎿ ` encajan sin desbordar.
 - Modal Home: card `#111113` con borde `#52525B`, padding 2×2, logo gota + `FLM` 8 filas;
   variante compacta si `rows < 36 || cols < 60`.
 - Tokens: base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`, overlay
   `#71717A`, text `#FAFAFA`, subtext `#A1A1AA`, acento Blood `#DC1F3A`, accent_dim `#5A1520`,
-  error `#FF4057`, success `#4ADE80`, warning `#FBBF24`, bordes `#27272A` / `#52525B`.
+  error `#FF4057`, success `#4ADE80`, warning `#FBBF24`, link `#7DD3FC`, bordes `#27272A` /
+  `#52525B`.
 
 ### Concurrencia y ticker
 
