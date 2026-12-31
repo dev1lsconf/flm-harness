@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FLM — Fast · Lean · Minimal</title>
-  <meta name="description" content="FLM (Fast, Lean, Minimal): harness de agentes para terminal, escrito en Blood. Un binario único con TUI, streaming, tools con aprobación y modos plan/build/auto/yolo.">
+  <title>FLM — Terminal agent harness</title>
+  <meta name="description" content="FLM is a fast, lean terminal agent harness written in Blood. Single binary, real-time streaming, local tools with explicit permissions.">
   <meta name="theme-color" content="#09090b">
   <meta property="og:title" content="FLM — Fast · Lean · Minimal">
-  <meta property="og:description" content="Harness de agentes para terminal. Escrito en Blood. Un binario, cero ruido.">
+  <meta property="og:description" content="A terminal agent harness written in Blood. One binary. No noise.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="./assets/chat.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' x='2' font-size='28'%3E%E2%A2%BF%3C/text%3E%3C/svg%3E">
@@ -19,15 +19,19 @@
 <body>
   <header class="nav">
     <div class="wrap nav-inner">
-      <a class="brand" href="./" aria-label="FLM inicio">
+      <a class="brand" href="./" aria-label="FLM home">
         <span class="brand-drop" aria-hidden="true">⢿</span>
         <span class="brand-name">FLM</span>
         <span class="brand-tag">flm-harness</span>
       </a>
-      <nav class="nav-links" aria-label="Principal">
-        <a class="hide-mobile" href="#features">Features</a>
-        <a class="hide-mobile" href="#modes">Modos</a>
-        <a class="hide-mobile" href="#install">Instalar</a>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="hide-mobile" href="#features" data-i18n="nav.features">Features</a>
+        <a class="hide-mobile" href="#modes" data-i18n="nav.modes">Modos</a>
+        <a class="hide-mobile" href="#install" data-i18n="nav.install">Instalar</a>
+        <div class="lang-switch" aria-label="Language">
+          <button class="lang-btn" data-lang="es" aria-pressed="true">ES</button>
+          <button class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
         <a href="https://github.com/dev1lsconf/flm-harness" class="nav-cta" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
@@ -35,65 +39,65 @@
 
   <main>
     <section class="hero wrap">
-      <div class="eyebrow">Terminal agent harness / escrito en Blood</div>
+      <div class="eyebrow" data-i18n="hero.eyebrow">Harness de agentes para terminal · escrito en Blood</div>
       <h1>Fast. Lean.<br><span class="accent">Minimal.</span></h1>
-      <p class="hero-sub">
-        <strong>FLM</strong> es un harness de agentes para la terminal. Un binario único con TUI full-screen,
-        streaming en tiempo real y herramientas locales bajo control explícito. Sin ruido.
+      <p class="hero-sub" data-i18n="hero.sub">
+        <strong>FLM</strong> es un agente para la terminal. Un binario nativo con TUI, streaming y herramientas locales que solo actúan con tu permiso.
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-download" href="https://github.com/dev1lsconf/flm-harness/releases/latest/download/flm-linux-x86_64">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          Descargar flm
+          <span data-i18n="hero.download">Descargar flm</span>
           <span class="btn-sub">Linux x86_64</span>
         </a>
-        <a class="btn btn-ghost" href="#install">Build desde fuente</a>
+        <a class="btn btn-ghost" href="#install" data-i18n="hero.source">Compilar desde fuente</a>
         <a class="btn btn-ghost" href="https://github.com/dev1lsconf/flm-harness" target="_blank" rel="noopener">
-          Ver en GitHub
+          <span data-i18n="hero.github">Ver en GitHub</span>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </a>
       </div>
-      <p class="download-note">Binario precompilado desde <a href="https://github.com/dev1lsconf/flm-harness/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>. También puedes compilarlo con Blood.</p>
+      <p class="download-note">
+        <span data-i18n="hero.note">Binario precompilado en</span>
+        <a href="https://github.com/dev1lsconf/flm-harness/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>.
+        <span data-i18n="hero.note2">También puedes compilarlo con Blood.</span>
+      </p>
       <div class="hero-meta">
         <span><span class="dot live"></span>v0.1.0 pre-alpha</span>
-        <span><span class="dot"></span>Binario único</span>
+        <span><span class="dot"></span><span data-i18n="meta.binary">Binario único</span></span>
         <span><span class="dot"></span>OpenAI-compatible</span>
         <span><span class="dot"></span>Built with Blood</span>
       </div>
     </section>
 
-    <section class="shot wrap" aria-label="Captura de FLM">
+    <section class="shot wrap" aria-label="FLM screenshot">
       <div class="shot-frame">
         <div class="shot-bar">
           <span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span>
           <span class="shot-title">flm — chat</span>
         </div>
-        <img src="./assets/chat.png" alt="FLM TUI mostrando un chat con respuesta en markdown, tool cards y panel lateral de diff" width="1600" height="1000" loading="eager">
+        <img src="./assets/chat.png" alt="FLM TUI showing chat, tool cards and a diff panel" width="1600" height="1000" loading="eager">
       </div>
     </section>
 
     <section class="section wrap" id="features">
-      <div class="section-label">Por qué FLM</div>
-      <h2>Todo lo que necesitas.<br>Nada que no.</h2>
-      <p class="lead">
-        Un harness de agentes no debería sentirse pesado. FLM arranca rápido, se distribuye como un solo binario
-        y mantiene la interfaz enfocada en la conversación y el código.
-      </p>
+      <div class="section-label" data-i18n="feat.label">Por qué FLM</div>
+      <h2 data-i18n="feat.title">Lo justo. Nada más.</h2>
+      <p class="lead" data-i18n="feat.lead">Un harness de agentes debe ser rápido y claro. FLM se enfoca en la conversación, el código y el control.</p>
       <div class="grid-3">
         <article class="card">
           <div class="card-icon">▸</div>
-          <h3>Rápido de verdad</h3>
-          <p>Escrito en Blood y compilado a nativo. Arranque instantáneo, streaming en tiempo real y una TUI que responde sin distracciones.</p>
+          <h3 data-i18n="feat.fast.t">Rápido</h3>
+          <p data-i18n="feat.fast.d">Nativo, escrito en Blood. Arranca al instante y hace streaming en tiempo real.</p>
         </article>
         <article class="card">
           <div class="card-icon">◫</div>
-          <h3>Herramientas con control</h3>
-          <p>Lee, lista, escribe archivos y ejecuta comandos bajo permisos explícitos. Cada escritura muestra diff antes de aplicar.</p>
+          <h3 data-i18n="feat.control.t">Bajo control</h3>
+          <p data-i18n="feat.control.d">Lee, escribe y ejecuta comandos con permisos explícitos. Los cambios se revisan con diff antes de aplicar.</p>
         </article>
         <article class="card">
           <div class="card-icon">⢿</div>
-          <h3>Minimal por diseño</h3>
-          <p>Un comando, una interfaz, una paleta. Identidad Blood, markdown estructurado, tool cards y cero cromo innecesario.</p>
+          <h3 data-i18n="feat.min.t">Minimal</h3>
+          <p data-i18n="feat.min.d">Un comando, una TUI clara y un solo binario. Sin capas innecesarias.</p>
         </article>
       </div>
     </section>
@@ -101,25 +105,25 @@
     <section class="section wrap" id="modes">
       <div class="split">
         <div class="panel panel-pad">
-          <div class="section-label">Control</div>
-          <h3>Modos que se adaptan a tu confianza.</h3>
-          <p>Cambia el nivel de autonomía en cualquier momento con <code>shift+tab</code>, <code>/mode</code> o <code>--mode</code>. El modelo propone; tú decides el límite.</p>
+          <div class="section-label" data-i18n="modes.label">Control</div>
+          <h3 data-i18n="modes.title">Tú defines el nivel de autonomía.</h3>
+          <p data-i18n="modes.lead">Cambia de modo con <code>shift+tab</code>, <code>/mode</code> o <code>--mode</code>. El modelo propone; tú pones el límite.</p>
           <div class="mode-list">
             <div class="mode">
               <div class="mode-name"><span class="pill">plan</span></div>
-              <div class="mode-desc">Solo lectura. Explora, analiza y propone un plan sin tocar nada.</div>
+              <div class="mode-desc" data-i18n="modes.plan">Solo lectura. Explora y propone, sin tocar nada.</div>
             </div>
             <div class="mode">
               <div class="mode-name"><span class="pill">build</span></div>
-              <div class="mode-desc">El modo por defecto. Escrituras y shell piden aprobación con diff/comando visible.</div>
+              <div class="mode-desc" data-i18n="modes.build">Por defecto. Escrituras y shell piden aprobación.</div>
             </div>
             <div class="mode">
               <div class="mode-name"><span class="pill warn">auto</span></div>
-              <div class="mode-desc">Escrituras auto-aprobadas. Los comandos de shell siguen pidiendo confirmación.</div>
+              <div class="mode-desc" data-i18n="modes.auto">Auto-aprueba escrituras; el shell sigue pidiendo confirmación.</div>
             </div>
             <div class="mode">
               <div class="mode-name"><span class="pill hot">yolo</span></div>
-              <div class="mode-desc">Todo auto-aprobado. Máxima velocidad cuando sabes lo que quieres.</div>
+              <div class="mode-desc" data-i18n="modes.yolo">Auto-aprueba todo. Solo cuando confías en la tarea.</div>
             </div>
           </div>
         </div>
@@ -128,93 +132,65 @@
             <span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span>
             <span class="t">~ / flm</span>
           </div>
-          <pre><span class="c"># abre la TUI</span>
+          <pre><span class="c" data-i18n="term.open"># abrir la TUI</span>
 <span class="f">$</span> flm
 
-<span class="c"># elige modo al arrancar</span>
+<span class="c" data-i18n="term.mode"># iniciar en modo plan</span>
 <span class="f">$</span> flm --mode plan
 
-<span class="c"># scripting / CLI</span>
+<span class="c" data-i18n="term.cli"># usar por CLI</span>
 <span class="f">$</span> flm models
-<span class="f">$</span> flm chat --stream <span class="s">"explica este repo"</span>
-<span class="f">$</span> flm agent --mode build --write <span class="s">"agrega tests"</span>
+<span class="f">$</span> flm chat --stream <span class="s" data-i18n="term.prompt">"explica este repo"</span>
+<span class="f">$</span> flm agent --mode build --write <span class="s" data-i18n="term.prompt2">"agrega tests"</span>
 
-<span class="c"># dentro de la TUI</span>
-<span class="m">/mode</span> auto          <span class="c">cambia el modo</span>
-<span class="m">/model</span> qwen3-coder  <span class="c">fija el modelo</span>
-<span class="m">/write</span>              <span class="c">alterna permiso de escritura</span>
-<span class="m">/shell</span>              <span class="c">alterna permiso de shell</span>
-<span class="m">ctrl+y</span>              <span class="c">copia el último bloque</span>
-<span class="m">shift+tab</span>           <span class="c">cicla plan/build/auto/yolo</span></pre>
-        </div>
-      </div>
-    </section>
-
-    <section class="section wrap">
-      <div class="split">
-        <div class="shot-frame" style="padding:10px;">
-          <div class="shot-bar">
-            <span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span>
-            <span class="shot-title">flm — home</span>
-          </div>
-          <img src="./assets/home.png" alt="Pantalla de inicio de FLM con lockup braille, menú centrado y statusline" loading="lazy">
-        </div>
-        <div class="panel panel-pad" style="display:flex; flex-direction:column; justify-content:center;">
-          <div class="section-label">Interfaz</div>
-          <h3>Una TUI que se siente nativa.</h3>
-          <p>Intro braille animado, home limpio, chat con markdown real, diff coloreado, tablas, syntax highlight y panel lateral para revisar cambios antes de aprobarlos.</p>
-          <p style="margin-top:16px;">Cada detalle está pensado para la terminal: jerarquía sobria, un solo acento arterial, y atajos que no estorban.</p>
-          <div class="hero-meta" style="margin-top:22px;">
-            <span><span class="dot"></span>markdown + diff + tablas</span>
-            <span><span class="dot"></span>panel lateral</span>
-            <span><span class="dot"></span>tema mono / NO_COLOR</span>
-          </div>
+<span class="c" data-i18n="term.tui"># dentro de la TUI</span>
+<span class="m">/mode</span> auto
+<span class="m">/model</span> qwen3-coder
+<span class="m">shift+tab</span>           <span class="c" data-i18n="term.cycle">cambia de modo</span></pre>
         </div>
       </div>
     </section>
 
     <section class="section wrap install" id="install">
-      <div class="section-label">Empezar</div>
-      <h2>Un binario. Listo.</h2>
-      <p class="lead">Compila desde fuente con Blood. Sin runtime, sin dependencias extra.</p>
+      <div class="section-label" data-i18n="install.label">Instalar</div>
+      <h2 data-i18n="install.title">Descarga y ejecuta.</h2>
+      <p class="lead" data-i18n="install.lead">Usa el binario precompilado o compílalo desde fuente con Blood.</p>
       <div class="install-grid">
         <div class="terminal">
           <div class="terminal-bar">
             <span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span>
             <span class="t">install</span>
           </div>
-          <pre><span class="c"># requiere Blood 0.0.28 + clang/lld</span>
+          <pre><span class="c"># Linux x86_64</span>
+<span class="f">$</span> curl -L -o flm \
+  https://github.com/dev1lsconf/flm-harness/releases/latest/download/flm-linux-x86_64
+<span class="f">$</span> chmod +x flm
+<span class="f">$</span> ./flm
+
+<span class="c" data-i18n="install.fromsrc"># o compilar desde fuente (Blood + clang/lld)</span>
 <span class="f">$</span> git clone https://github.com/dev1lsconf/flm-harness.git
-<span class="f">$</span> cd flm-harness
-
-<span class="f">$</span> blood check &amp;&amp; blood test &amp;&amp; blood lint
-<span class="f">$</span> blood build -o flm
-<span class="f">$</span> cp flm ~/.local/bin/flm
-
-<span class="c"># configura tu router OpenAI-compatible</span>
-<span class="f">$</span> export ROUTER_API_KEY=<span class="s">"..."</span>
-<span class="f">$</span> flm</pre>
+<span class="f">$</span> cd flm-harness &amp;&amp; blood build -o flm</pre>
         </div>
         <div class="steps panel-pad panel">
           <div class="step">
             <div class="step-n">1</div>
             <div>
-              <h4>Compila</h4>
-              <p>Construye el binario con <code>blood build -o flm</code>. El resultado es un ejecutable nativo de ~3 MB.</p>
+              <h4 data-i18n="step1.t">Descarga</h4>
+              <p data-i18n="step1.d">Baja <code>flm-linux-x86_64</code> desde Releases, o compila con <code>blood build -o flm</code>.</p>
             </div>
           </div>
           <div class="step">
             <div class="step-n">2</div>
             <div>
-              <h4>Configura un router</h4>
-              <p>Apunta a cualquier endpoint compatible con OpenAI en <code>config.json</code> o <code>~/.config/flm-harness/config.json</code>.</p>
+              <h4 data-i18n="step2.t">Configura</h4>
+              <p data-i18n="step2.d">Apunta a un endpoint OpenAI-compatible en <code>config.json</code> y exporta tu API key.</p>
             </div>
           </div>
           <div class="step">
             <div class="step-n">3</div>
             <div>
-              <h4>Ejecuta</h4>
-              <p>Corre <code>flm</code> para abrir la TUI, o usa <code>flm chat</code> / <code>flm agent</code> para scripting.</p>
+              <h4 data-i18n="step3.t">Ejecuta</h4>
+              <p data-i18n="step3.d">Corre <code>flm</code> para la TUI, o <code>flm chat</code> / <code>flm agent</code> para scripts.</p>
             </div>
           </div>
         </div>
@@ -225,16 +201,15 @@
       <div class="wrap cta-inner">
         <div>
           <div class="section-label">Open source</div>
-          <h2>Construido en Blood.<br>Hecho para la terminal.</h2>
-          <p>FLM es un proyecto abierto. Lee el código, pruébalo y hazlo tuyo.</p>
+          <h2 data-i18n="cta.title">Hecho en Blood.<br>Para la terminal.</h2>
+          <p data-i18n="cta.lead">FLM es abierto. Lee el código, pruébalo y adáptalo.</p>
         </div>
         <div class="hero-actions" style="margin-top:0;">
           <a class="btn btn-primary btn-download" href="https://github.com/dev1lsconf/flm-harness/releases/latest/download/flm-linux-x86_64">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            Descargar flm
+            <span data-i18n="hero.download">Descargar flm</span>
           </a>
-          <a class="btn btn-ghost" href="https://github.com/dev1lsconf/flm-harness" target="_blank" rel="noopener">Ver repositorio</a>
-          <a class="btn btn-ghost" href="https://blood-lang.org/" target="_blank" rel="noopener">Conoce Blood</a>
+          <a class="btn btn-ghost" href="https://github.com/dev1lsconf/flm-harness" target="_blank" rel="noopener" data-i18n="cta.repo">Ver repositorio</a>
         </div>
       </div>
     </section>
@@ -254,5 +229,64 @@
       </div>
     </div>
   </footer>
+
+  <script>
+    const I18N = {
+      es: {
+        "nav.features":"Features","nav.modes":"Modos","nav.install":"Instalar",
+        "hero.eyebrow":"Harness de agentes para terminal · escrito en Blood",
+        "hero.sub":"<strong>FLM</strong> es un agente para la terminal. Un binario nativo con TUI, streaming y herramientas locales que solo actúan con tu permiso.",
+        "hero.download":"Descargar flm","hero.source":"Compilar desde fuente","hero.github":"Ver en GitHub",
+        "hero.note":"Binario precompilado en","hero.note2":"También puedes compilarlo con Blood.",
+        "meta.binary":"Binario único",
+        "feat.label":"Por qué FLM","feat.title":"Lo justo. Nada más.","feat.lead":"Un harness de agentes debe ser rápido y claro. FLM se enfoca en la conversación, el código y el control.",
+        "feat.fast.t":"Rápido","feat.fast.d":"Nativo, escrito en Blood. Arranca al instante y hace streaming en tiempo real.",
+        "feat.control.t":"Bajo control","feat.control.d":"Lee, escribe y ejecuta comandos con permisos explícitos. Los cambios se revisan con diff antes de aplicar.",
+        "feat.min.t":"Minimal","feat.min.d":"Un comando, una TUI clara y un solo binario. Sin capas innecesarias.",
+        "modes.label":"Control","modes.title":"Tú defines el nivel de autonomía.","modes.lead":"Cambia de modo con <code>shift+tab</code>, <code>/mode</code> o <code>--mode</code>. El modelo propone; tú pones el límite.",
+        "modes.plan":"Solo lectura. Explora y propone, sin tocar nada.","modes.build":"Por defecto. Escrituras y shell piden aprobación.","modes.auto":"Auto-aprueba escrituras; el shell sigue pidiendo confirmación.","modes.yolo":"Auto-aprueba todo. Solo cuando confías en la tarea.",
+        "term.open":"# abrir la TUI","term.mode":"# iniciar en modo plan","term.cli":"# usar por CLI","term.tui":"# dentro de la TUI","term.cycle":"cambia de modo","term.prompt":"\"explica este repo\"","term.prompt2":"\"agrega tests\"",
+        "install.label":"Instalar","install.title":"Descarga y ejecuta.","install.lead":"Usa el binario precompilado o compílalo desde fuente con Blood.","install.fromsrc":"# o compilar desde fuente (Blood + clang/lld)",
+        "step1.t":"Descarga","step1.d":"Baja <code>flm-linux-x86_64</code> desde Releases, o compila con <code>blood build -o flm</code>.",
+        "step2.t":"Configura","step2.d":"Apunta a un endpoint OpenAI-compatible en <code>config.json</code> y exporta tu API key.",
+        "step3.t":"Ejecuta","step3.d":"Corre <code>flm</code> para la TUI, o <code>flm chat</code> / <code>flm agent</code> para scripts.",
+        "cta.title":"Hecho en Blood.<br>Para la terminal.","cta.lead":"FLM es abierto. Lee el código, pruébalo y adáptalo.","cta.repo":"Ver repositorio"
+      },
+      en: {
+        "nav.features":"Features","nav.modes":"Modes","nav.install":"Install",
+        "hero.eyebrow":"Terminal agent harness · written in Blood",
+        "hero.sub":"<strong>FLM</strong> is a terminal agent. A native binary with a TUI, real-time streaming, and local tools that act only with your permission.",
+        "hero.download":"Download flm","hero.source":"Build from source","hero.github":"View on GitHub",
+        "hero.note":"Prebuilt binary on","hero.note2":"You can also build it with Blood.",
+        "meta.binary":"Single binary",
+        "feat.label":"Why FLM","feat.title":"Just enough. Nothing more.","feat.lead":"An agent harness should be fast and clear. FLM focuses on the conversation, the code, and your control.",
+        "feat.fast.t":"Fast","feat.fast.d":"Native, written in Blood. Starts instantly and streams in real time.",
+        "feat.control.t":"In control","feat.control.d":"Reads, writes, and runs commands with explicit permissions. Changes are reviewed as diffs before they apply.",
+        "feat.min.t":"Minimal","feat.min.d":"One command, a clear TUI, a single binary. No extra layers.",
+        "modes.label":"Control","modes.title":"You set the level of autonomy.","modes.lead":"Switch modes with <code>shift+tab</code>, <code>/mode</code>, or <code>--mode</code>. The model proposes; you set the limit.",
+        "modes.plan":"Read-only. Explore and plan, without touching anything.","modes.build":"Default. Writes and shell commands ask for approval.","modes.auto":"Auto-approves writes; shell still asks for confirmation.","modes.yolo":"Auto-approves everything. Only when you trust the task.",
+        "term.open":"# open the TUI","term.mode":"# start in plan mode","term.cli":"# use from the CLI","term.tui":"# inside the TUI","term.cycle":"cycle modes","term.prompt":"\"explain this repo\"","term.prompt2":"\"add tests\"",
+        "install.label":"Install","install.title":"Download and run.","install.lead":"Use the prebuilt binary, or build from source with Blood.","install.fromsrc":"# or build from source (Blood + clang/lld)",
+        "step1.t":"Download","step1.d":"Grab <code>flm-linux-x86_64</code> from Releases, or build with <code>blood build -o flm</code>.",
+        "step2.t":"Configure","step2.d":"Point to an OpenAI-compatible endpoint in <code>config.json</code> and export your API key.",
+        "step3.t":"Run","step3.d":"Run <code>flm</code> for the TUI, or <code>flm chat</code> / <code>flm agent</code> for scripts.",
+        "cta.title":"Built with Blood.<br>Made for the terminal.","cta.lead":"FLM is open source. Read the code, try it, make it yours.","cta.repo":"View repository"
+      }
+    };
+    function setLang(lang) {
+      const dict = I18N[lang] || I18N.es;
+      document.documentElement.lang = lang;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.getAttribute('data-i18n');
+        if (dict[k] != null) el.innerHTML = dict[k];
+      });
+      document.querySelectorAll('.lang-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+      try { localStorage.setItem('flm-lang', lang); } catch(e) {}
+    }
+    document.querySelectorAll('.lang-btn').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
+    const saved = (() => { try { return localStorage.getItem('flm-lang'); } catch(e) { return null; } })();
+    const preferred = (navigator.language || '').toLowerCase().startsWith('en') ? 'en' : 'es';
+    setLang(saved || preferred);
+  </script>
 </body>
 </html>
