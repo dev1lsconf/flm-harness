@@ -1,11 +1,11 @@
 namespace flm_harness
 
-test "parse_config reads the extracted freellmapi config" {
-    let text = r#"{"provider":"freellmapi","name":"FreeLLMAPI","baseURL":"https://freellmapi.ygg/v1","modelsAPI":"https://freellmapi.ygg/v1/models","envVar":"FREELLM_API_KEY","defaultModel":"auto"}"#
+test "parse_config reads a generic OpenAI-compatible config" {
+    let text = r#"{"provider":"openai-compatible","name":"Mi Router","baseURL":"https://api.example.com/v1","modelsAPI":"https://api.example.com/v1/models","envVar":"ROUTER_API_KEY","defaultModel":"auto"}"#
     let cfg = parse_config(text)?
-    assert cfg.provider == "freellmapi"
-    assert cfg.baseURL == "https://freellmapi.ygg/v1"
-    assert cfg.modelsAPI == "https://freellmapi.ygg/v1/models"
-    assert cfg.envVar == "FREELLM_API_KEY"
+    assert cfg.provider == "openai-compatible"
+    assert cfg.baseURL == "https://api.example.com/v1"
+    assert cfg.modelsAPI == "https://api.example.com/v1/models"
+    assert cfg.envVar == "ROUTER_API_KEY"
     assert cfg.defaultModel == "auto"
 }

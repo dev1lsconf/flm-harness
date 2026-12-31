@@ -1,7 +1,7 @@
 namespace flm_harness
 
 priv fn test_config() -> Config fails { std.json.Bad } {
-    parse_config(r#"{"provider":"freellmapi","name":"FreeLLMAPI","baseURL":"https://freellmapi.ygg/v1","modelsAPI":"http://stub.test/v1/models","envVar":"FREELLM_API_KEY","defaultModel":"auto"}"#)?
+    parse_config(r#"{"provider":"openai-compatible","name":"Mock Router","baseURL":"https://api.example.com/v1","modelsAPI":"http://stub.test/v1/models","envVar":"ROUTER_API_KEY","defaultModel":"auto"}"#)?
 }
 
 test "fetch_models reads and classifies models from a stub" {

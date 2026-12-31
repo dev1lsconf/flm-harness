@@ -1,8 +1,8 @@
 {
-  "provider": "freellmapi",
-  "name": "FreeLLMAPI",
-  "baseURL": "https://freellmapi.ygg/v1",
-  "modelsAPI": "https://freellmapi.ygg/v1/models",
-  "envVar": "FREELLM_API_KEY",
+  "provider": "openai-compatible",
+  "name": "Mi Router",
+  "baseURL": "https://api.example.com/v1",
+  "modelsAPI": "https://api.example.com/v1/models",
+  "envVar": "ROUTER_API_KEY",
   "defaultModel": "auto"
 }
