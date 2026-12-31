@@ -8,6 +8,14 @@ pub struct Config {
     modelsAPI: str
     envVar: str
     defaultModel: str
+    mode: Option<str> = .None
+}
+
+pub fn config_mode(cfg: Config) -> AgentMode {
+    match cfg.mode {
+        .Some(text) => parse_mode(text) ?? AgentMode.Build
+        .None => AgentMode.Build
+    }
 }
 
 @derive(std.Eq, Show)

@@ -1,39 +1,31 @@
 namespace flm_harness
 
+@derive(Copy)
 pub struct HomeLayout {
     pub big: bool
-    pub content_h: u64
     pub top_gap: u64
     pub logo_y: u64
     pub tagline_y: u64
-    pub divider_y: u64
     pub menu_label_y: u64
     pub menu_y: u64
-    pub divider2_y: u64
-    pub hints_y: u64
 }
 
 pub fn home_layout(rows: u64, art_h: u64, big: bool) -> HomeLayout {
-    let body_h: u64 = if rows > 5u64 { rows - 5u64 } else { 1u64 }
-    let content_h: u64 = if big { art_h + 17u64 } else { art_h + 10u64 }
-    let top_gap: u64 = if body_h > content_h { (body_h - content_h) / 2u64 } else { 0u64 }
-    let logo_y: u64 = 3u64 + top_gap
-    let tagline_y: u64 = if big { logo_y + art_h + 1u64 } else { logo_y + art_h }
-    let divider_y: u64 = if big { tagline_y + 2u64 } else { 0u64 }
-    let menu_label_y: u64 = if big { divider_y + 2u64 } else { tagline_y + 2u64 }
-    let menu_y: u64 = if big { menu_label_y + 2u64 } else { menu_label_y + 1u64 }
-    let divider2_y: u64 = if big { menu_y + 7u64 } else { 0u64 }
-    let hints_y: u64 = if big { divider2_y + 2u64 } else { menu_y + 6u64 }
+    let gap_after_logo: u64 = if big { 3u64 } else { 1u64 }
+    let gap_before_menu: u64 = if big { 2u64 } else { 1u64 }
+    let menu_rows: u64 = 6u64
+    let block_h: u64 = art_h + gap_after_logo + 1u64 + gap_before_menu + menu_rows
+    let logo_y: u64 = if rows > block_h { (rows - block_h) / 2u64 } else { 1u64 }
+    let top_gap: u64 = logo_y
+    let tagline_y: u64 = logo_y + art_h + gap_after_logo
+    let menu_label_y: u64 = tagline_y + 1u64 + gap_before_menu
+    let menu_y: u64 = menu_label_y
     HomeLayout {
         big
-        content_h
         top_gap
         logo_y
         tagline_y
-        divider_y
         menu_label_y
         menu_y
-        divider2_y
-        hints_y
     }
 }

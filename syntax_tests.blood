@@ -1,0 +1,39 @@
+namespace flm_harness
+
+test "syntax highlight classifies json, ts, py and sh" {
+    let json = highlight_code_line("{\"ok\": true, \"n\": 12}", "json")
+    let saw_str: bool = false
+    let saw_kw: bool = false
+    let saw_num: bool = false
+    for sp in json {
+        if sp.kind == "code_str" { saw_str = true }
+        if sp.kind == "code_kw" { saw_kw = true }
+        if sp.kind == "code_num" { saw_num = true }
+    }
+    assert saw_str && saw_kw && saw_num
+    let ts = highlight_code_line("const x = 42 // note", "ts")
+    let saw_comment: bool = false
+    let saw_kw2: bool = false
+    for sp in ts {
+        if sp.kind == "code_comment" && sp.text.contains("note") { saw_comment = true }
+        if sp.kind == "code_kw" && sp.text == "const" { saw_kw2 = true }
+    }
+    assert saw_comment && saw_kw2
+    let py = highlight_code_line("def run(x):  # hi", "py")
+    let saw_def: bool = false
+    for sp in py {
+        if sp.kind == "code_kw" && sp.text == "def" { saw_def = true }
+    }
+    assert saw_def
+    let sh = highlight_code_line("if [ -f x ]; then echo \"ok\"; fi", "sh")
+    let saw_if: bool = false
+    let saw_echo: bool = false
+    for sp in sh {
+        if sp.kind == "code_kw" && sp.text == "if" { saw_if = true }
+        if sp.kind == "code_kw" && sp.text == "echo" { saw_echo = true }
+    }
+    assert saw_if && saw_echo
+    let plain = highlight_code_line("hello", "markdown")
+    assert plain.len() == 1u64
+    assert plain[0].kind == "code_block"
+}

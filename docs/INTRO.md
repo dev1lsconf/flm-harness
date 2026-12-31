@@ -52,19 +52,21 @@ de Home (sin modal) para que el relevo a la TUI no tenga salto.
 | 48+ | pulso del highlight de la gota |
 | 50+ | tagline escalonada `FLM 0.1.0 · Fast · Lean · Minimal` |
 | 58+ | hint `any key to skip` con fade de 8 frames |
-| 78–104 | **convergencia al Home**: ambiente/motas/hint/onda se apagan; logo y tagline se mueven a su posición de Home; header, divider, statusline, menú y keycaps aparecen con fade/slide |
+| 78–104 | **convergencia al Home**: ambiente/motas/hint/onda se apagan; logo y tagline quedan fijos en su posición centrada; header, statusline y menú (anclado abajo) aparecen con fade |
 | 104–125 | hold del Home final (~0.7 s), idéntico al primer frame de la TUI |
 
 11. **Convergencia intro → Home** (`intro.blood` + `home_layout.blood`):
-    - `home_layout(rows, art_h, big)` calcula las posiciones finales de logo, tagline, divisores,
-      `MENU`, filas y keycaps (y `top_gap`); Home y el intro la comparten.
+    - `home_layout(rows, art_h, big)` calcula las posiciones finales: logo centrado (misma `y` que
+      el intro, sin subir), tagline debajo, `MENU` y filas anclados al borde inferior
+      (`menu_y = rows - 9`) y `top_gap`; Home y el intro la comparten.
     - `converge_t(frame)` va de 0 a 1 entre `CONVERGE_START=78` y `CONVERGE_END=104`; `settle`
       interpola colores del logo hacia los exactos de Home (pulso de la gota fijo en `0.11` para
       coincidir con `spin=0`) y la tagline pasa a `FLM 0.1.0` bold + sufijo (`subtext`/`overlay`).
+      El logo y la tagline no se desplazan verticalmente.
     - El ambiente se apaga en `ct/0.50`, el hint en `ct/0.25`, la onda en `ct/0.30`; el menú,
       header y statusline aparecen desde `ct=0.34` (`menu_reveal`), con las mismas filas,
-      descripciones, checkboxes, banda `select_bg`, keycaps y statusline (`write off`, `shell off`,
-      `● ready`) que dibuja `draw_home`.
+      descripciones, checkboxes, banda `select_bg` y statusline (`write off`, `shell off`,
+      `● ready`) que dibuja `draw_home`; sin divisor rojo, sin divisor inferior ni keycaps.
     - El frame final (125) y el modo reducido coinciden con el primer frame de Home; el handoff
       cierra el `Host` y `tui.run` dibuja Home sin salto de layout.
 12. **Responsive**: el intro y Home eligen Large si `cols >= 86 && rows >= 40`, Standard si
@@ -76,10 +78,10 @@ de Home (sin modal) para que el relevo a la TUI no tenga salto.
     `ESC[I`/`ESC[O`, mouse SGR/X10, respuestas OSC/CSI) y teclas residuales de lanzamiento durante
     los primeros ~200 ms; si el host reporta tamaño `0×0` usa `120×40`.
 14. **Home sin modal** (`tui_app.blood`): contenido directo sobre `#09090B` (sin card/borde/fondo
-    `surface`): lockup braille responsive, tagline centrada, `MENU`, filas `menu_entry` con
-    descripción alineada (`abrir chat`, `catálogo de modelos`, `permitir escritura`, …), banda
-    `select_bg` en la selección, checkboxes `[x]`/`[ ]`, divisores y pie `key_hints_line` con
-    keycaps. El highlight de la gota pulsa en idle (ticker redibuja cada 4 ticks ≈ 3 fps).
+    `surface`): lockup braille responsive, tagline centrada, `MENU` y filas `menu_entry` ancladas
+    abajo con descripción alineada (`abrir chat`, `catálogo de modelos`, `permitir escritura`, …),
+    banda `select_bg` en la selección y checkboxes `[x]`/`[ ]`; sin divisor rojo ni pie de keycaps.
+    El highlight de la gota pulsa en idle (ticker redibuja cada 4 ticks ≈ 3 fps).
 
 ## Variables de entorno
 
@@ -89,6 +91,8 @@ de Home (sin modal) para que el relevo a la TUI no tenga salto.
 | `FLM_REDUCED_MOTION` | `1`/`true` | Home final estático ~1.2 s o hasta tecla |
 | `FLM_INTRO_LOOK` | `braille` (default), `blocks`, `dots`, `ascii` | glifo de cada celda braille |
 | `FLM_INTRO_THEME` | `arterial` (default), `mono` | paleta arterial o monocroma hueso |
+| `FLM_THEME` | `arterial` (default), `mono` | tema global TUI + intro; tiene prioridad sobre `FLM_INTRO_THEME` |
+| `NO_COLOR` | cualquier valor no vacío | fuerza paleta monocroma en TUI + intro |
 
 ## Cómo ajustar
 
@@ -96,7 +100,7 @@ de Home (sin modal) para que el relevo a la TUI no tenga salto.
   `GLOSS_START`, `GLOSS_END`, `GLOSS2_START`, `GLOSS2_END`, `PULSE_FRAME`, `TAGLINE_FRAME`,
   `HINT_FRAME`, `CONVERGE_START`, `CONVERGE_END`, `TOTAL_FRAMES` en `intro.blood`.
 - Layout compartido: `home_layout(rows, art_h, big)` en `home_layout.blood` (`logo_y`,
-  `tagline_y`, `divider_y`, `menu_label_y`, `menu_y`, `divider2_y`, `hints_y`, `top_gap`).
+  `tagline_y`, `menu_label_y`, `menu_y`, `top_gap`; logo centrado y menú anclado abajo).
 - Geometría/colores: `ascii_logo.blood` (`build_logo`, `build_logo_large`, `word_shape`,
   `drop_field`, `WORD_RAMP`, `DROP_RAMP`, `BAYER4`, `mix_rgb`, `hash01`, `reveal_rank`,
   `glyph_for_pattern`, `tint_rgb`).

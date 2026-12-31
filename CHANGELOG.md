@@ -8,25 +8,52 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
+- **Modos de operación** (`mode.blood`, `config.blood`, `main.blood`, `agent.blood`, `tui_app.blood`):
+  `plan` (solo lectura, tool specs read/list, prompt de planificación), `build` (write/shell con
+  aprobación por diff/comando), `auto` (escritura auto-aprobada, shell con confirmación) y `yolo`
+  (todo auto-aprobado). Cambio con `shift+tab` (cicla y resetea policy), `/mode [plan|build|auto|yolo]`
+  y pill en la statusline; `mode` opcional en `config.json` (fallback `build`) y `--mode` en la CLI
+  (`flm [tui] --mode M`, `flm agent --mode M`). `ToolApproval` ahora generaliza write/shell y `a`
+  aprueba sólo el resto del turno actual (sin `approval_auto` persistente).
+- **Chat UI renovada** (`tui_app.blood`, `syntax.blood`):
+  - composer multilínea hasta 4 filas (`enter` envía, `shift+enter`/`ctrl+j` salto), popup de
+    autocompletado `/` con selección por `↑/↓`/`tab`/`enter`, `esc cancelar` durante streaming
+    (flag compartido por canal + `router.stream_complete_cancel`, corta en el próximo chunk) y
+    `ctrl+y` para copiar el último bloque de código (OSC 52 + toast);
+  - statusline con pill de modo y gauge de contexto (`▰▰▱▱ 8.2k/128k`, sin duplicar tokens/tiempo
+    del footer), rail de scroll + indicador `↑ N líneas`, empty state efímero con chips y riel
+    vertical de turno `│`;
+  - panel lateral con tabs de archivos cacheados (`ctrl+n`/`ctrl+p`, `‹ i/n ›`), rail de scroll y
+    posición `a–b/N`; modal de aprobación scrollable (`approval_scroll`) para diffs y comandos
+    shell;
+  - jerarquía sobria: prosa regular y bold reservado, H2/tablas en bone bold, burbuja de usuario
+    ajustada al contenido (80%) con barra `▌`, tool cards con iconos (`✎`/`◫`/`▤`/`❯`), duración
+    por tool, agrupación de tools consecutivas (`1 read · 1 write`) y diff inline coloreado;
+  - code fences con números de línea (≥4 líneas), wrap visible `↳`, syntax highlight liviano
+    (json/ts/js/py/sh) y `ctrl+y`;
+  - responsive: `layout_metrics(cols)` con padding 1 bajo 60 columnas y statusline por prioridades
+    (oculta contexto <96, cwd <78); tema `FLM_THEME=mono`/`NO_COLOR` para TUI e intro con fallback
+    `FLM_INTRO_THEME`.
 - **Intro → Home sin modal** (`intro.blood`, `home_layout.blood`, `tui_app.blood`): timeline de
-  126 frames (~4.2 s) con fase de convergencia 78–104 y hold 104–125; el logo y la tagline se
-  mueven a su posición de Home, ambiente/hint/onda se apagan y aparecen header, divider, statusline,
-  menú y keycaps; el frame final coincide con el primer frame de la TUI. Home rediseñado sin
+  126 frames (~4.2 s) con fase de convergencia 78–104 y hold 104–125; ambiente/hint/onda se apagan,
+  el logo y la tagline quedan fijos en su posición centrada y aparecen header, statusline y menú
+  anclado abajo; el frame final coincide con el primer frame de la TUI. Home rediseñado sin
   card/modal (contenido directo sobre `#09090B`, tagline centrada, filas no seleccionadas sobre
-  `base`) compartiendo `home_layout(rows, art_h, big)` con el intro; `FLM_REDUCED_MOTION=1` muestra
-  el Home final estático.
+  `base`, sin divisor rojo ni línea de keycaps) compartiendo `home_layout(rows, art_h, big)` con el
+  intro; `FLM_REDUCED_MOTION=1` muestra el Home final estático.
 - **Branding FLM** (`docs/BRAND.md`): **FLM = Fast · Lean · Minimal**; tagline unificada
   `FLM 0.1.0 · Fast · Lean · Minimal` en intro y Home, `FLM` en el lockup/README y `⢿ flm` en el
   header; paleta, lockup, voz y microcopy documentados. `flm help` abre con la marca.
 - **Panel lateral de archivo/diff + aprobación** (`tui_app.blood`):
-  - modal centrado de aprobación para `write_file` (`y` aprobar, `n`/`esc` rechazar, `a` aprobar
-    siempre) con diff `+`/`-`, contadores y atajos; el worker espera `JobKind.ToolDecision` y
-    solo escribe tras aprobar;
-  - panel lateral 60/40 cuando `cols >= 108` (`PANEL_MIN_COLS`) con header `✎ ruta +N −M [DIFF]`,
-    modo `DIFF`/`FILE`, números de línea, wrap y scroll; fallback a tarjeta inline en terminales
-    angostos; `ctrl+b` ocultar/mostrar, `ctrl+t` diff/archivo, `ctrl+u`/`ctrl+d` scroll;
-  - `build_diff(before, after)` (prefijo/sufijo + contexto), `TuiMsg.ToolApproval`/`FilePreview`,
-    `FilePreview` cache por ruta y `approval_auto` persistido en `TuiState`/`Job`.
+  - modal centrado de aprobación (`write_file`/`run_command` según modo, `y` aprobar, `n`/`esc`
+    rechazar, `a` aprobar el resto del turno) con diff `+`/`-`, contadores y atajos; el worker
+    espera `JobKind.ToolDecision` y solo ejecuta tras aprobar;
+  - panel lateral 60/40 cuando `cols >= 108` (`PANEL_MIN_COLS`) con header `✎ ruta +N −M [DIFF]` y
+    tabs `‹ i/n ›`, modo `DIFF`/`FILE`, números de línea, wrap y scroll; fallback a tarjeta inline
+    en terminales angostos; `ctrl+b` ocultar/mostrar, `ctrl+t` diff/archivo, `ctrl+u`/`ctrl+d`
+    scroll, `ctrl+n`/`ctrl+p` cambiar de archivo;
+  - `build_diff(before, after)` (prefijo/sufijo + contexto), `TuiMsg.ToolApproval`/`FilePreview` y
+    `FilePreview` cache por ruta (la aprobación por modo se detalla arriba).
 - **Intro ambient pack + look/tema + Home animado**:
   - gota a 12 frames, impacto con anillo + 28 sparkles, lluvia braille de fondo (18 columnas),
     16 motas flotantes, gloss doble (arterial + contra-direccional), pulso más marcado, tagline
@@ -46,8 +73,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
   convergencia al Home en la entrada «Intro → Home sin modal» (126 frames).
 - **Menú principal renovado** (`tui_app.blood`): lockup braille grande responsive (`74×10` en
   terminales amplios), filas con descripción alineada (`abrir chat`, `catálogo de modelos`,
-  `permitir escritura`, …), selección con banda `select_bg`, checkboxes `[x]`/`[ ]` y pie con
-  keycaps (`key_hints_line`).
+  `permitir escritura`, …), selección con banda `select_bg` y checkboxes `[x]`/`[ ]`.
 - **Historial de prompts en chat** (`TuiState`): `prompt_history`, `history_pos` y
   `history_draft`; con input vacío `↑` recuerda el último prompt y navega hacia atrás, `↓` avanza
   y restaura el borrador al final; `PgUp/PgDn` mantienen el scroll del transcript.
@@ -83,6 +109,10 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Changed
 
+- **Transición intro → Home** (`intro.blood`, `home_layout.blood`, `tui_app.blood`): el lockup y la
+  tagline permanecen en su posición centrada (no suben al converger) y el menú queda anclado al
+  borde inferior; se eliminaron el divisor acento rojo, el divisor inferior y la línea de keycaps
+  (`j/k mover · enter abrir · space toggle · q salir`) de Home e intro.
 - **Repo hygiene**: `.commandcode/` y `.empryo/` añadidos a `.gitignore` y `.commandcode`
   desindexado; las skills oficiales se movieron a `skills/` versionado.
 - **Marca del header**: `⢿ flm` (dot braille en Blood + wordmark bone bold) con breadcrumb `›` y

@@ -1,0 +1,83 @@
+namespace flm_harness
+
+@derive(Copy, Eq, Show)
+pub enum AgentMode {
+    Plan
+    Build
+    Auto
+    Yolo
+}
+
+pub fn parse_mode(text: str) -> Option<AgentMode> {
+    let t = std.text.ascii_lower_str(text.trim())
+    if t == "plan" {
+        .Some(AgentMode.Plan)
+    } else if t == "build" {
+        .Some(AgentMode.Build)
+    } else if t == "auto" {
+        .Some(AgentMode.Auto)
+    } else if t == "yolo" {
+        .Some(AgentMode.Yolo)
+    } else {
+        .None
+    }
+}
+
+pub fn mode_name(mode: AgentMode) -> str {
+    match mode {
+        .Plan => "plan"
+        .Build => "build"
+        .Auto => "auto"
+        .Yolo => "yolo"
+    }
+}
+
+pub fn mode_cycle(mode: AgentMode) -> AgentMode {
+    match mode {
+        .Plan => AgentMode.Build
+        .Build => AgentMode.Auto
+        .Auto => AgentMode.Yolo
+        .Yolo => AgentMode.Plan
+    }
+}
+
+pub fn mode_policy(mode: AgentMode) -> ToolPolicy {
+    match mode {
+        .Plan => ToolPolicy { write: false, shell: false }
+        .Build => ToolPolicy { write: true, shell: true }
+        .Auto => ToolPolicy { write: true, shell: true }
+        .Yolo => ToolPolicy { write: true, shell: true }
+    }
+}
+
+pub fn mode_write_requires_approval(mode: AgentMode) -> bool {
+    mode == AgentMode.Build
+}
+
+pub fn mode_shell_requires_approval(mode: AgentMode) -> bool {
+    mode == AgentMode.Build || mode == AgentMode.Auto
+}
+
+pub fn mode_system_prompt(mode: AgentMode) -> str {
+    match mode {
+        .Plan => "You are a precise coding assistant running inside a terminal harness, currently in PLAN mode. You may only inspect the workspace with read_file and list_dir; do not modify files or run commands. Analyze the request and answer with a concrete, concise plan: the files involved, the approach and how to validate it."
+        .Build => "You are a precise coding assistant running inside a terminal harness, currently in BUILD mode. Use the provided tools to inspect and modify files or run commands when needed. File writes and shell commands are gated by explicit user approval in the harness; keep changes minimal and explain what you changed."
+        .Auto => "You are a precise coding assistant running inside a terminal harness, currently in AUTO mode. Write file changes directly with write_file when needed; shell commands still require user approval. Keep changes minimal and verify your work."
+        .Yolo => "You are a precise coding assistant running inside a terminal harness, currently in YOLO mode. Act autonomously: you may write files and run shell commands without asking for confirmation. Stay focused on the user's request and keep changes minimal."
+    }
+}
+
+pub fn tool_specs_for_mode(mode: AgentMode) -> Vec<ToolSpec> {
+    let all = tool_specs()
+    if mode != AgentMode.Plan {
+        return all
+    }
+    let out: Vec<ToolSpec> = []
+    for spec in all {
+        let name = spec.function.name
+        if name == "read_file" || name == "list_dir" {
+            out.push(spec.clone())
+        }
+    }
+    out
+}

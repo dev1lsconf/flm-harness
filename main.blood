@@ -7,7 +7,24 @@ priv fn out(text: str) needs { std.sys.Stdio } fails { FlmError } {
 }
 
 priv fn usage() needs { std.sys.Stdio } fails { FlmError } {
-    out("FLM — Fast · Lean · Minimal\n\nflm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui                             alias de la TUI\n  models                          lista modelos del router configurado\n  chat [--model M] [--stream] <text>   chat completion vía router OpenAI-compatible\n  agent [--model M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop vía router OpenAI-compatible\n")?
+    out("FLM — Fast · Lean · Minimal\n\nflm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui [--mode M]                  alias de la TUI; M = plan|build|auto|yolo\n  models                          lista modelos del router configurado\n  chat [--model M] [--stream] <text>   chat completion vía router OpenAI-compatible\n  agent [--model M] [--mode M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop vía router OpenAI-compatible\n")?
+}
+
+priv fn parse_mode_flag(start: u64) -> Result<Option<AgentMode>, str> needs { std.sys.Env } {
+    let found: Option<AgentMode> = .None
+    loop (i: u64 = start) {
+        let arg = std.sys.Env.arg(i) ?? ""
+        if arg.len() == 0 { break }
+        if arg == "--mode" {
+            let next = std.sys.Env.arg(i + 1) ?? ""
+            match parse_mode(next) {
+                .Some(m) => { found = .Some(m); continue(i + 2) }
+                .None => { return .Err("--mode needs plan|build|auto|yolo") }
+            }
+        }
+        continue(i + 1)
+    }
+    .Ok(found)
 }
 
 fn cmd_models() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } fails { FlmError } {
@@ -82,6 +99,14 @@ fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Pro
     let max_steps: u64 = 8u64
     let allow_write: bool = false
     let allow_shell: bool = false
+    let mode_flag = match parse_mode_flag(1u64) {
+        .Ok(m) => m
+        .Err(msg) => {
+            std.sys.Stdio.eprintln("${msg}")
+            return 2
+        }
+    }
+    let mode: AgentMode = mode_flag ?? config_mode(cfg)
     let parts: Vec<str> = []
     loop (i: u64 = 1) {
         let arg = std.sys.Env.arg(i) ?? ""
@@ -93,6 +118,9 @@ fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Pro
                 return 2
             }
             model = next
+            continue(i + 2)
+        }
+        if arg == "--mode" {
             continue(i + 2)
         }
         if arg == "--max-steps" {
@@ -117,8 +145,14 @@ fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Pro
     }
     let prompt = std.text.join(parts, " ")
     let key = load_api_key(cfg)?
-    std.sys.Stdio.eprintln("model: $model | write: $allow_write | shell: $allow_shell | max-steps: $max_steps")
-    let answer = agent_run(cfg, key, model, max_steps, ToolPolicy { write: allow_write, shell: allow_shell }, prompt)?
+    let policy = match mode {
+        .Plan => ToolPolicy { write: false, shell: false }
+        .Build => ToolPolicy { write: allow_write, shell: allow_shell }
+        .Auto => ToolPolicy { write: true, shell: allow_shell }
+        .Yolo => ToolPolicy { write: true, shell: true }
+    }
+    std.sys.Stdio.eprintln("model: $model | mode: ${mode_name(mode)} | write: ${policy.write} | shell: ${policy.shell} | max-steps: $max_steps")
+    let answer = agent_run(cfg, key, model, max_steps, policy, prompt, mode)?
     out("${answer}\n")?
     0
 }
@@ -126,7 +160,36 @@ fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Pro
 fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
     let cmd = std.sys.Env.arg(0) ?? ""
     match cmd {
-        "" | "tui" => run_tui()?
+        "" => {
+            let mode = match parse_mode_flag(0u64) {
+                .Ok(m) => m
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("${msg}")
+                    return 2
+                }
+            }
+            run_tui(mode)?
+        }
+        "tui" => {
+            let mode = match parse_mode_flag(1u64) {
+                .Ok(m) => m
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("${msg}")
+                    return 2
+                }
+            }
+            run_tui(mode)?
+        }
+        "--mode" => {
+            let mode = match parse_mode_flag(0u64) {
+                .Ok(m) => m
+                .Err(msg) => {
+                    std.sys.Stdio.eprintln("${msg}")
+                    return 2
+                }
+            }
+            run_tui(mode)?
+        }
         "models" => cmd_models()?
         "chat" => cmd_chat()?
         "agent" => cmd_agent()?

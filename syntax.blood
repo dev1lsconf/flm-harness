@@ -1,0 +1,157 @@
+namespace flm_harness
+
+priv fn syn_lang_kind(lang: str) -> u64 {
+    let l = std.text.ascii_lower_str(lang.trim())
+    if l == "json" {
+        1u64
+    } else if l == "ts" || l == "tsx" || l == "js" || l == "jsx" || l == "javascript" || l == "typescript" {
+        2u64
+    } else if l == "py" || l == "python" {
+        3u64
+    } else if l == "sh" || l == "bash" || l == "zsh" || l == "shell" {
+        4u64
+    } else {
+        0u64
+    }
+}
+
+priv fn syn_is_word_start(b: u8) -> bool {
+    (b >= 0x41u8 && b <= 0x5Au8) || (b >= 0x61u8 && b <= 0x7Au8) || b == 0x5Fu8 || b == 0x24u8
+}
+
+priv fn syn_is_word(b: u8) -> bool {
+    syn_is_word_start(b) || (b >= 0x30u8 && b <= 0x39u8)
+}
+
+priv fn syn_is_digit(b: u8) -> bool {
+    b >= 0x30u8 && b <= 0x39u8
+}
+
+priv fn syn_is_punct(b: u8) -> bool {
+    b == 0x28u8 || b == 0x29u8 || b == 0x7Bu8 || b == 0x7Du8 || b == 0x5Bu8 || b == 0x5Du8
+        || b == 0x3Au8 || b == 0x2Cu8 || b == 0x3Bu8 || b == 0x3Du8 || b == 0x3Cu8 || b == 0x3Eu8
+        || b == 0x2Bu8 || b == 0x2Du8 || b == 0x2Au8 || b == 0x2Fu8 || b == 0x25u8 || b == 0x26u8
+        || b == 0x7Cu8 || b == 0x21u8 || b == 0x3Fu8
+}
+
+priv fn syn_keyword(word: str, kind: u64) -> bool {
+    if kind == 1u64 {
+        return word == "true" || word == "false" || word == "null"
+    }
+    if kind == 2u64 {
+        return word == "function" || word == "const" || word == "let" || word == "var"
+            || word == "export" || word == "import" || word == "from" || word == "return"
+            || word == "if" || word == "else" || word == "for" || word == "while" || word == "switch"
+            || word == "case" || word == "break" || word == "continue" || word == "class"
+            || word == "interface" || word == "type" || word == "new" || word == "throw"
+            || word == "async" || word == "await" || word == "try" || word == "catch"
+            || word == "typeof" || word == "true" || word == "false" || word == "null"
+            || word == "undefined" || word == "readonly" || word == "public" || word == "private"
+    }
+    if kind == 3u64 {
+        return word == "def" || word == "class" || word == "import" || word == "from" || word == "return"
+            || word == "if" || word == "elif" || word == "else" || word == "for" || word == "while"
+            || word == "with" || word == "as" || word == "try" || word == "except" || word == "finally"
+            || word == "lambda" || word == "pass" || word == "break" || word == "continue"
+            || word == "and" || word == "or" || word == "not" || word == "in" || word == "is"
+            || word == "True" || word == "False" || word == "None" || word == "async" || word == "await"
+    }
+    if kind == 4u64 {
+        return word == "if" || word == "then" || word == "else" || word == "elif" || word == "fi"
+            || word == "for" || word == "while" || word == "do" || word == "done" || word == "case"
+            || word == "esac" || word == "function" || word == "return" || word == "in" || word == "export"
+            || word == "local" || word == "source" || word == "echo"
+    }
+    false
+}
+
+pub fn highlight_code_line(line: str, lang: str) -> Vec<StyledSpan> {
+    let kind = syn_lang_kind(lang)
+    if kind == 0u64 || line.len() == 0u64 {
+        let fallback: Vec<StyledSpan> = [StyledSpan { text: line.clone(), kind: "code_block" }]
+        return fallback
+    }
+    let out: Vec<StyledSpan> = []
+    let n: u64 = line.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = line.byte(i)
+        if b == 0x20u8 || b == 0x09u8 {
+            let j: u64 = i
+            while j < n && (line.byte(j) == 0x20u8 || line.byte(j) == 0x09u8) {
+                j += 1u64
+            }
+            out.push(StyledSpan { text: line[i..j].clone(), kind: "code_block" })
+            i = j
+            continue
+        }
+        if kind != 1u64 && b == 0x23u8 && kind != 2u64 {
+            out.push(StyledSpan { text: line[i..n].clone(), kind: "code_comment" })
+            break
+        }
+        if kind == 2u64 && b == 0x2Fu8 && i + 1u64 < n && line.byte(i + 1u64) == 0x2Fu8 {
+            out.push(StyledSpan { text: line[i..n].clone(), kind: "code_comment" })
+            break
+        }
+        if b == 0x22u8 || b == 0x27u8 || (kind == 2u64 && b == 0x60u8) {
+            let quote: u8 = b
+            let j: u64 = i + 1u64
+            let escaped: bool = false
+            while j < n {
+                let c: u8 = line.byte(j)
+                j += 1u64
+                if escaped {
+                    escaped = false
+                } else if c == 0x5Cu8 {
+                    escaped = true
+                } else if c == quote {
+                    break
+                }
+            }
+            out.push(StyledSpan { text: line[i..j].clone(), kind: "code_str" })
+            i = j
+            continue
+        }
+        if syn_is_digit(b) {
+            let j: u64 = i
+            while j < n && (syn_is_digit(line.byte(j)) || line.byte(j) == 0x2Eu8) {
+                j += 1u64
+            }
+            out.push(StyledSpan { text: line[i..j].clone(), kind: "code_num" })
+            i = j
+            continue
+        }
+        if syn_is_word_start(b) {
+            let j: u64 = i
+            while j < n && syn_is_word(line.byte(j)) {
+                j += 1u64
+            }
+            let word = line[i..j].clone()
+            let wk: str = if syn_keyword(word, kind) { "code_kw" } else { "code_block" }
+            out.push(StyledSpan { text: word, kind: wk })
+            i = j
+            continue
+        }
+        if syn_is_punct(b) {
+            let j: u64 = i
+            while j < n && syn_is_punct(line.byte(j)) {
+                j += 1u64
+            }
+            out.push(StyledSpan { text: line[i..j].clone(), kind: "code_punct" })
+            i = j
+            continue
+        }
+        let adv: u64 = if b < 0x80u8 {
+            1u64
+        } else {
+            let k: u64 = 1u64
+            while i + k < n && (line.byte(i + k) & 0xC0u8) == 0x80u8 {
+                k += 1u64
+            }
+            k
+        }
+        out.push(StyledSpan { text: line[i..i + adv].clone(), kind: "code_block" })
+        i += adv
+    }
+    out
+}

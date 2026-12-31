@@ -38,7 +38,7 @@ test "tui tool events append output to the tool block" {
     assert state.transcript.len() == 1
     assert state.transcript[0].role == "tool"
     assert state.transcript[0].text == "Read(a.txt)"
-    update(mut state, TuiMsg.ToolFinished { detail: "line1\nline2" })
+    update(mut state, TuiMsg.ToolFinished { detail: "line1\nline2", elapsed_ms: 0u64, diff: "" })
     assert state.transcript.len() == 1
     assert state.transcript[0].role == "tool"
     assert state.transcript[0].text == "Read(a.txt)\nline1\nline2"
@@ -102,7 +102,7 @@ test "tui build_display wraps and prefixes" {
     let lines = build_display(state, 20u64)
     assert lines.len() == 5
     assert lines[0].kind == "you_pad"
-    assert lines[1].prefix == "❯ "
+    assert lines[1].prefix == "▌ "
     assert lines[1].body == "abcdefghij"
     assert lines[2].prefix == "  "
     assert lines[2].body == "klmnopqrst"
@@ -114,12 +114,12 @@ test "tui build_display wraps and prefixes" {
 test "tui tool block collapses to one line and expands with ctrl+o" {
     let state = initial_state("auto")
     update(mut state, TuiMsg.ToolStarted { name: "run_command", arguments: r#"{"command":"ls -la"}"# })
-    update(mut state, TuiMsg.ToolFinished { detail: "l1\nl2\nl3\nl4\nl5\nl6\nl7" })
+    update(mut state, TuiMsg.ToolFinished { detail: "l1\nl2\nl3\nl4\nl5\nl6\nl7", elapsed_ms: 0u64, diff: "" })
     let collapsed = build_display(state, 60u64)
     assert collapsed.len() == 4
     assert collapsed[0].kind == "card_edge"
     assert collapsed[0].prefix == ""
-    assert collapsed[0].body.starts_with("╭─ ● Bash($ ls -la)")
+    assert collapsed[0].body.starts_with("╭─ ❯ Bash($ ls -la)")
     assert collapsed[0].body.contains("✓ done")
     assert collapsed[1].kind == "tool_body"
     assert collapsed[1].prefix == "│ "
@@ -178,28 +178,34 @@ test "tui home renders braille lockup in big and compact layouts" {
     assert big.contains("⣿")
     assert big.contains("abrir chat")
     assert big.contains("permitir shell")
+    assert !big.contains("j/k")
     let small = tui.TestApp.new<TuiMsg>(80u16, 24u16)
     small.draw { mut v => draw(mut state, mut v) }
     assert small.contains("Fast")
     assert small.contains("MENU")
     assert small.contains("catálogo de modelos")
+    assert !small.contains("j/k")
 }
 
 test "home layout matches large and compact geometry" {
     let hl = home_layout(48u64, 10u64, true)
-    assert hl.logo_y == 11u64
-    assert hl.tagline_y == 22u64
-    assert hl.divider_y == 24u64
-    assert hl.menu_label_y == 26u64
-    assert hl.menu_y == 28u64
-    assert hl.divider2_y == 35u64
-    assert hl.hints_y == 37u64
+    assert hl.top_gap == 13u64
+    assert hl.logo_y == 13u64
+    assert hl.tagline_y == 26u64
+    assert hl.menu_label_y == 29u64
+    assert hl.menu_y == 29u64
+    let wide = home_layout(40u64, 10u64, true)
+    assert wide.top_gap == 9u64
+    assert wide.logo_y == 9u64
+    assert wide.tagline_y == 22u64
+    assert wide.menu_label_y == 25u64
+    assert wide.menu_y == 25u64
     let cp = home_layout(24u64, 6u64, false)
+    assert cp.top_gap == 4u64
     assert cp.logo_y == 4u64
-    assert cp.tagline_y == 10u64
-    assert cp.menu_label_y == 12u64
+    assert cp.tagline_y == 11u64
+    assert cp.menu_label_y == 13u64
     assert cp.menu_y == 13u64
-    assert cp.hints_y == 19u64
 }
 
 test "diff builder reports add/remove counts and context" {
@@ -225,9 +231,13 @@ test "tui file panel and approval flow" {
     state.screen = Screen.Chat
     let jobs = std.sync.Channel.new<Job>(8u64)
     let sink = jobs.sink()
-    update(mut state, TuiMsg.ToolApproval { path: "src/app.ts", diff: "-old\n+new\n", added: 1u64, removed: 1u64 })
+    update(mut state, TuiMsg.ToolApproval { tool: "write_file", path: "src/app.ts", command: "", diff: "-old\n+new\n", added: 1u64, removed: 1u64 })
     assert state.approval_active
     assert state.panel_open
+    let modal_app = tui.TestApp.new<TuiMsg>(120u16, 40u16)
+    modal_app.draw { mut v => draw(mut state, mut v) }
+    assert modal_app.contains("aprobar write_file")
+    assert modal_app.contains("+1")
     let ev_y = terminal.Event.Key { code: 'y', mods: 0u8, kind: terminal.KEY_PRESS }
     handle_event(mut state, ev_y, sink)
     assert !state.approval_active
@@ -238,7 +248,7 @@ test "tui file panel and approval flow" {
         }
         .Err(_) => assert false,
     }
-    update(mut state, TuiMsg.ToolFinished { detail: "wrote 8 bytes to src/app.ts" })
+    update(mut state, TuiMsg.ToolFinished { detail: "wrote 8 bytes to src/app.ts", elapsed_ms: 10u64, diff: "-old\n+new\n" })
     update(mut state, TuiMsg.FilePreview {
         path: "src/app.ts"
         content: "old\nnew"
@@ -263,10 +273,9 @@ test "tui file panel and approval flow" {
     app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("src/app.ts")
     assert app.contains("DIFF")
-    update(mut state, TuiMsg.ToolApproval { path: "src/b.ts", diff: "+x\n", added: 1u64, removed: 0u64 })
+    update(mut state, TuiMsg.ToolApproval { tool: "write_file", path: "src/b.ts", command: "", diff: "+x\n", added: 1u64, removed: 0u64 })
     let ev_a = terminal.Event.Key { code: 'a', mods: 0u8, kind: terminal.KEY_PRESS }
     handle_event(mut state, ev_a, sink)
-    assert state.approval_auto
     assert !state.approval_active
     match jobs.try_recv() {
         .Ok(job) => assert job.decision == 3u8,
@@ -290,7 +299,7 @@ test "tui home menu uses j/k, space, enter and esc like gentle-ai" {
     handle_event(mut state, ev_j, sink)
     assert state.menu_cursor == 2u64
     handle_event(mut state, ev_space, sink)
-    assert state.policy.write
+    assert !state.policy.write
     handle_event(mut state, ev_k, sink)
     assert state.menu_cursor == 1u64
     handle_event(mut state, ev_enter, sink)
@@ -343,7 +352,7 @@ test "tui markdown renders headings, lists, inline styles and code fences" {
     assert lines[4].kind == "code"
     assert lines[4].prefix == "  │ "
     assert lines[4].body == "let x = 1;"
-    assert lines[4].spans[0].kind == "code_block"
+    assert lines[4].spans[0].kind == "code_kw"
     assert lines[5].body == "let y = 2;"
     assert lines[6].kind == "code_edge"
     assert lines[6].body.starts_with("└")
@@ -467,9 +476,9 @@ test "tui tool groups are compact and show the running spinner" {
     assert running[0].body.contains("Read(a.txt)")
     assert running[0].body.contains("running")
     assert !running[0].body.contains("✓ done")
-    update(mut state, TuiMsg.ToolFinished { detail: "l1\nl2\nl3" })
+    update(mut state, TuiMsg.ToolFinished { detail: "l1\nl2\nl3", elapsed_ms: 0u64, diff: "" })
     update(mut state, TuiMsg.ToolStarted { name: "read_file", arguments: r#"{"path":"b.txt"}"# })
-    update(mut state, TuiMsg.ToolFinished { detail: "ok" })
+    update(mut state, TuiMsg.ToolFinished { detail: "ok", elapsed_ms: 0u64, diff: "" })
     let lines = build_display(state, 60u64)
     let spacers: u64 = 0u64
     let hints: u64 = 0u64
@@ -484,7 +493,7 @@ test "tui tool groups are compact and show the running spinner" {
             }
         }
     }
-    assert spacers == 1u64
+    assert spacers == 0u64
     assert hints == 1u64
     assert lines[0].body.contains("✓ done")
 }
@@ -529,4 +538,236 @@ test "tui models picker selects model with j and enter" {
     assert state.screen == Screen.Home
     std.sync.Sink.release(move sink)
     std.sync.Channel.release(move jobs)
+}
+
+test "tui modes switch with shift+tab and /mode" {
+    let state = initial_state("auto")
+    assert state.mode == AgentMode.Build
+    assert state.policy.write && state.policy.shell
+    let jobs = std.sync.Channel.new<Job>(8u64)
+    let sink = jobs.sink()
+    let ev_backtab = terminal.Event.Key { code: terminal.KEY_TAB, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_backtab, sink)
+    assert state.mode == AgentMode.Auto
+    assert state.toast.contains("auto")
+    handle_event(mut state, ev_backtab, sink)
+    assert state.mode == AgentMode.Yolo
+    handle_event(mut state, ev_backtab, sink)
+    assert state.mode == AgentMode.Plan
+    assert !state.policy.write && !state.policy.shell
+    handle_event(mut state, ev_backtab, sink)
+    assert state.mode == AgentMode.Build
+    assert state.policy.write && state.policy.shell
+    assert submit_text(mut state, sink, "/mode plan") == tui.Action.Redraw
+    assert state.mode == AgentMode.Plan
+    assert !state.policy.write
+    let before = state.transcript.len()
+    assert submit_text(mut state, sink, "/write") == tui.Action.Redraw
+    assert state.transcript.len() == before + 1u64
+    assert state.transcript[state.transcript.len() - 1u64].text.contains("plan es solo lectura")
+    assert !state.policy.write
+    assert submit_text(mut state, sink, "/mode yolo") == tui.Action.Redraw
+    assert state.mode == AgentMode.Yolo
+    assert state.policy.write && state.policy.shell
+    assert submit_text(mut state, sink, "/mode auto") == tui.Action.Redraw
+    assert state.mode == AgentMode.Auto
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
+test "tui composer multiline and slash popup" {
+    assert slash_suggestions("/").len() == 7u64
+    let mo = slash_suggestions("/mo")
+    assert mo.len() == 2u64
+    assert mo[0] == "/mode"
+    assert mo[1] == "/model"
+    let state = initial_state("auto")
+    state.screen = Screen.Chat
+    let jobs = std.sync.Channel.new<Job>(8u64)
+    let sink = jobs.sink()
+    state.input.set_text("/mo")
+    assert slash_query(state).is_some()
+    let ev_tab = terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_tab, sink)
+    assert state.input.text() == "/mode "
+    assert slash_query(state).is_none()
+    state.input.set_text("hola")
+    let ev_newline = terminal.Event.Key { code: terminal.KEY_ENTER, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_newline, sink)
+    assert state.input.line_count() == 2u64
+    assert input_height(state) == 2u64
+    state.input.set_text("a\nb\nc\nd\ne\nf")
+    assert input_height(state) == 4u64
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
+test "tui cancel turn and shell approval modal scroll" {
+    let state = initial_state("auto")
+    state.screen = Screen.Chat
+    state.busy = true
+    state.status = "working"
+    let jobs = std.sync.Channel.new<Job>(8u64)
+    let sink = jobs.sink()
+    let ev_esc = terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_esc, sink)
+    assert state.status == "canceling"
+    match jobs.try_recv() {
+        .Ok(job) => assert job.kind == JobKind.Cancel,
+        .Err(_) => assert false,
+    }
+    update(mut state, TuiMsg.TurnDone { routed_via: "", served_model: "", elapsed_ms: 5u64, tokens: .None })
+    assert !state.busy
+    assert state.status == "ready"
+    assert state.transcript[state.transcript.len() - 1u64].text.contains("turno cancelado")
+    update(mut state, TuiMsg.ToolApproval { tool: "run_command", path: "", command: "ls -la /tmp", diff: "", added: 0u64, removed: 0u64 })
+    assert state.approval_active
+    assert state.approval_tool == "run_command"
+    assert !state.panel_open
+    let app = tui.TestApp.new<TuiMsg>(120u16, 40u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("aprobar run_command")
+    assert app.contains("ls -la /tmp")
+    let long = ""
+    for i in 0..30u64 {
+        long.push("+line ${i}\n")
+    }
+    update(mut state, TuiMsg.ToolApproval { tool: "write_file", path: "a.txt", command: "", diff: long, added: 30u64, removed: 0u64 })
+    let ev_pgdn = terminal.Event.Key { code: terminal.KEY_PAGE_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_pgdn, sink)
+    assert state.approval_scroll == 8u64
+    let ev_y = terminal.Event.Key { code: 'y', mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_y, sink)
+    assert !state.approval_active
+    match jobs.try_recv() {
+        .Ok(job) => {
+            assert job.kind == JobKind.ToolDecision
+            assert job.decision == 1u8
+        }
+        .Err(_) => assert false,
+    }
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
+test "tui panel cycles cached files with tabs" {
+    let state = initial_state("auto")
+    state.screen = Screen.Chat
+    state.files.push(FilePreview { path: "a.txt", content: "old\nnew", diff: "+row\n", added: 1u64, removed: 0u64, new_file: false })
+    state.files.push(FilePreview { path: "b.txt", content: "x", diff: "+x\n", added: 1u64, removed: 0u64, new_file: true })
+    state.panel_open = true
+    state.file_idx = 0u64
+    let jobs = std.sync.Channel.new<Job>(4u64)
+    let sink = jobs.sink()
+    let ev_n = terminal.Event.Key { code: 'n', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_n, sink)
+    assert state.file_idx == 1u64
+    let app = tui.TestApp.new<TuiMsg>(120u16, 40u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("b.txt")
+    assert app.contains("‹ 2/2 ›")
+    let ev_p = terminal.Event.Key { code: 'p', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_p, sink)
+    assert state.file_idx == 0u64
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
+test "tui tool cards icons duration inline diff and grouping" {
+    let state = initial_state("auto")
+    update(mut state, TuiMsg.ToolStarted { name: "write_file", arguments: r#"{"path":"a.txt","content":"xyz"}"# })
+    update(mut state, TuiMsg.ToolFinished { detail: "wrote 3 bytes to a.txt", elapsed_ms: 42u64, diff: "-old\n+new\n" })
+    let lines = build_display(state, 100u64)
+    assert lines[0].body.contains("✎ Write(a.txt")
+    assert lines[0].body.contains("42ms")
+    let saw_add: bool = false
+    let saw_del: bool = false
+    for l in lines {
+        for sp in l.spans {
+            if sp.kind == "diff_add" && sp.text.contains("+new") { saw_add = true }
+            if sp.kind == "diff_del" && sp.text.contains("-old") { saw_del = true }
+        }
+    }
+    assert saw_add && saw_del
+    update(mut state, TuiMsg.ToolStarted { name: "read_file", arguments: r#"{"path":"b.txt"}"# })
+    update(mut state, TuiMsg.ToolFinished { detail: "hi", elapsed_ms: 5u64, diff: "" })
+    let grouped = build_display(state, 100u64)
+    assert grouped[0].body.contains("1 read")
+    assert grouped[0].body.contains("1 write")
+    assert grouped[0].body.contains("✓ done")
+    let saw_hint: bool = false
+    for l in grouped {
+        for sp in l.spans {
+            if sp.kind == "hint" && sp.text.contains("ctrl+o to expand") { saw_hint = true }
+        }
+    }
+    assert saw_hint
+}
+
+test "tui code fences numbers wrap rail empty state and copy" {
+    let state = initial_state("auto")
+    state.screen = Screen.Chat
+    let empty_app = tui.TestApp.new<TuiMsg>(100u16, 30u16)
+    empty_app.draw { mut v => draw(mut state, mut v) }
+    assert empty_app.contains("Pregunta algo")
+    state.transcript.push(TranscriptEntry {
+        role: "assistant"
+        text: "hola\n```js\nlet a = 1;\nlet b = 2;\nlet c = 3;\nlet d = \"una linea muy larga para envolver en el ancho disponible del codigo\";\n```"
+    })
+    let lines = build_display(state, 60u64)
+    let saw_num: bool = false
+    let saw_wrap: bool = false
+    let saw_gutter: bool = false
+    for l in lines {
+        if l.gutter == "│" { saw_gutter = true }
+        for sp in l.spans {
+            if sp.kind == "line_no" && sp.text.contains("1") { saw_num = true }
+            if sp.kind == "code_wrap" { saw_wrap = true }
+        }
+    }
+    assert saw_num && saw_wrap && saw_gutter
+    let app = tui.TestApp.new<TuiMsg>(100u16, 30u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert !app.contains("Pregunta algo")
+    match last_code_block(state) {
+        .Some(block) => assert block.contains("let a = 1;"),
+        .None => assert false,
+    }
+    let jobs = std.sync.Channel.new<Job>(4u64)
+    let sink = jobs.sink()
+    let ev_copy = terminal.Event.Key { code: 'y', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
+    handle_event(mut state, ev_copy, sink)
+    assert state.clip_request.is_some()
+    assert state.toast.contains("copiado")
+    let user_state = initial_state("auto")
+    user_state.transcript.push(TranscriptEntry { role: "you", text: "hola" })
+    let ulines = build_display(user_state, 80u64)
+    assert ulines[1].gutter.len() == 0u64
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
+test "tui layout metrics responsive and mono render" {
+    assert layout_metrics(50u64).pad_x == 1u64
+    assert layout_metrics(100u64).pad_x == 2u64
+    assert layout_metrics(100u64).line_w == 90u64
+    assert layout_metrics(100u64).body_cols == 86u64
+    let state = initial_state("auto")
+    state.screen = Screen.Chat
+    state.mono = true
+    state.transcript.push(TranscriptEntry { role: "assistant", text: "hola mono" })
+    let app = tui.TestApp.new<TuiMsg>(50u16, 20u16)
+    app.draw { mut v => draw(mut state, mut v) }
+    assert app.contains("hola mono")
+    state.cwd = "~/proyecto-largo"
+    let compact = tui.TestApp.new<TuiMsg>(70u16, 24u16)
+    compact.draw { mut v => draw(mut state, mut v) }
+    assert compact.contains("auto")
+    assert !compact.contains("~/proyecto-largo")
+    state.mono = false
+    state.models.push(ModelRow { id: "auto", context_window: .Some(131072u64), tools: true, ready: true })
+    state.last_tokens = .Some(414u64)
+    let wide = tui.TestApp.new<TuiMsg>(120u16, 40u16)
+    wide.draw { mut v => draw(mut state, mut v) }
+    assert wide.contains("414/128k")
 }

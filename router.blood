@@ -139,6 +139,7 @@ pub struct CompletionOutcome {
     pub routed_via: str
     pub request_id: str
     pub usage: Option<Usage>
+    pub cancelled: bool = false
 }
 
 @derive(std.Json)
@@ -184,6 +185,10 @@ struct ToolAccum {
 }
 
 pub fn stream_complete(cfg: Config, key: str, move model: str, move messages: Vec<ChatMessage>, move tools: Option<Vec<ToolSpec>>, move tool_choice: Option<str>, on_text: str -> ()) -> CompletionOutcome needs { http.Client } fails { FlmError } {
+    stream_complete_cancel(cfg, key, model, messages, tools, tool_choice, on_text, { => false })?
+}
+
+pub fn stream_complete_cancel(cfg: Config, key: str, move model: str, move messages: Vec<ChatMessage>, move tools: Option<Vec<ToolSpec>>, move tool_choice: Option<str>, on_text: str -> (), cancelled: () -> bool) -> CompletionOutcome needs { http.Client } fails { FlmError } {
     let body = ChatRequest { model, messages, tools, tool_choice, stream: .Some(true) }
     let with_auth = http.ClientRequest.post("${cfg.baseURL}/chat/completions").with_bearer(key) catch {
         _ => fail FlmError.BadHeader { detail: "invalid Authorization header" }
@@ -209,7 +214,12 @@ pub fn stream_complete(cfg: Config, key: str, move model: str, move messages: Ve
     let served = ""
     let usage: Option<Usage> = .None
     let partials: Vec<ToolAccum> = []
+    let was_cancelled: bool = false
     loop {
+        if cancelled() {
+            was_cancelled = true
+            break
+        }
         let chunk = http.Client.read_body(mut handle, 8192) catch {
             http.ClientError.Request { url, kind, .. } => fail FlmError.Http { detail: "stream $url: ${std.text.show(kind)}" }
             http.ClientError.Response { url, status: st, kind, .. } => fail FlmError.Http { detail: "stream $st $url: ${std.text.show(kind)}" }
@@ -300,7 +310,7 @@ pub fn stream_complete(cfg: Config, key: str, move model: str, move messages: Ve
             calls.push(ToolCall { id: acc.id, kind: acc.kind, function: ToolCallFunction { name: acc.name, arguments: acc.arguments } })
         }
     }
-    CompletionOutcome { content, tool_calls: calls, served_model: served, routed_via: routed, request_id: req_id, usage }
+    CompletionOutcome { content, tool_calls: calls, served_model: served, routed_via: routed, request_id: req_id, usage, cancelled: was_cancelled }
 }
 
 pub fn chat_stream(cfg: Config, key: str, move model: str, move prompt: str, on_text: str -> ()) -> ChatOutcome needs { http.Client } fails { FlmError } {

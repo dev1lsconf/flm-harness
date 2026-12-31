@@ -9,7 +9,8 @@ desarrollo, testing, extensión y operación. Para inicio rápido ver [`README.m
 
 - un **router HTTP** compatible con OpenAI sobre IPv6 privado/TLS (o HTTP local),
 - un **loop de tools** (`read_file`, `list_dir`, `write_file`, `run_command`) con aprobación de
-  escritura y **panel lateral de archivo/diff**,
+  escritura/shell, **modos de operación** (`plan` · `build` · `auto` · `yolo`) y **panel lateral
+  de archivo/diff** con tabs,
 - una **TUI full-screen** minimalista con identidad Blood,
 - un **intro animado** con gota braille, impacto radial + chispas, lockup braille
   halftone/dither, ambiente de lluvia/motas, gloss doble y **convergencia al Home sin modal**
@@ -57,14 +58,16 @@ Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 
 | Archivo | Rol |
 | --- | --- |
-| `main.blood` | Parseo CLI, wiring de servicios y `provide` root. |
-| `config.blood` | `Config` desde `config.json`, `load_api_key`. |
-| `router.blood` | Cliente HTTP compatible con OpenAI (`models`, `complete`, `stream_complete`, `usage`). |
+| `main.blood` | Parseo CLI (`--mode` TUI/agent), wiring de servicios y `provide` root. |
+| `config.blood` | `Config` desde `config.json` (incluye `mode` opcional), `config_mode`, `load_api_key`. |
+| `router.blood` | Cliente HTTP compatible con OpenAI (`models`, `complete`, `stream_complete`/`stream_complete_cancel`, `usage`). |
 | `tools.blood` | Schemas y dispatch de herramientas; `ToolPolicy { write, shell }`. |
-| `agent.blood` | Loop headless usado por `flm agent`. |
-| `tui_app.blood` | Estado TUI, reducer, renderer markdown, panel/aprobación, layout, worker y ticker. |
+| `mode.blood` | `AgentMode { Plan, Build, Auto, Yolo }`: parseo/ciclo, policy, reglas de aprobación, prompts y `tool_specs_for_mode`. |
+| `syntax.blood` | Syntax highlight liviano por línea para `json`, `ts`/`js`, `py` y `sh`/`bash`. |
+| `agent.blood` | Loop headless usado por `flm agent` (prompt/specs según modo). |
+| `tui_app.blood` | Estado TUI, modos, reducer, renderer markdown, panel/aprobación, layout, worker y ticker. |
 | `ascii_logo.blood` | Lockup braille FLM: geometría wordmark, gota halftone/dither, look modes, hash y paleta. |
-| `home_layout.blood` | Layout compartido Home/intro: `home_layout(rows, art_h, big)` (logo, tagline, divisores, menú, hints, `top_gap`). |
+| `home_layout.blood` | Layout compartido Home/intro: `home_layout(rows, art_h, big)` (logo centrado, tagline, `MENU` abajo y `top_gap`). |
 | `intro.blood` | Renderer raw del intro (ambiente, decode, gloss doble, onda, flechas, convergencia al Home, look/tema). |
 | `*_tests.blood` | Suite offline (config, router, tools, agent, tui, intro). |
 
@@ -118,6 +121,8 @@ Campos:
 - `modelsAPI`: endpoint de catálogo (por defecto `${baseURL}/models`).
 - `envVar`: variable de entorno de la key (p. ej. `ROUTER_API_KEY`).
 - `defaultModel`: modelo inicial (`auto`).
+- `mode`: modo inicial opcional (`plan`/`build`/`auto`/`yolo`, default `build`); `--mode` en CLI lo
+  sobreescribe por sesión.
 - `provider`, `name`: metadatos.
 
 ### API key
@@ -169,44 +174,58 @@ statusline`.
 
 ### Estado y mensajes
 
-- `TuiState`: `model`, `cwd`, `transcript`, `input`, `pending`, `busy`, `status`, `policy`,
+- `TuiState`: `model`, `cwd`, `transcript`, `input`, `pending`, `busy`, `status`, `mode`, `policy`,
   `scroll`, `spin`, `turn_spin`, `tool_running`, `last_tokens`, `last_ms`, pantalla, cursor de
   menú/models, `expand_tools`, `prompt_history`, `history_pos`, `history_draft`, `files`,
-  `file_idx`, `panel_open`, `panel_mode`, `panel_scroll`, `approval_active`, `approval_path`,
-  `approval_diff`, `approval_added`, `approval_removed`, `approval_auto`.
+  `file_idx`, `panel_open`, `panel_mode`, `panel_scroll`, `approval_active`, `approval_tool`,
+  `approval_path`, `approval_command`, `approval_diff`, `approval_added`, `approval_removed`,
+  `approval_scroll`, `slash_idx`, `toast`, `toast_spin`, `clip_request`, `mono`.
+- Modos: `mode` (`plan`/`build`/`auto`/`yolo`) define el prompt del worker, los tool specs
+  (en `plan` solo `read_file`/`list_dir`) y las aprobaciones; `policy` se deriva con
+  `mode_policy()` y `/write`/`/shell` lo restringen (bloqueados en `plan`). `shift+tab` cicla el
+  modo y resetea `policy`; `/mode X` lo fija; la statusline pinta el modo actual.
 - Historial de prompts: `prompt_history` guarda cada prompt enviado (sin duplicar consecutivos);
   con el input vacío `↑` recuerda el último y navega hacia atrás, `↓` avanza y al pasar el final
-  restaura `history_draft`; enviar, `esc` o `/clear` resetean `history_pos`. `PgUp/PgDn` conserva
-  el scroll del transcript.
-- `TuiMsg`: `Redraw`, `Tick`, `Delta`, `TurnDone`, `TurnError`, `ToolStarted`, `ToolFinished`,
-  `ToolApproval`, `FilePreview`, `ModelsLoaded`, `ModelsError`.
+  restaura `history_draft`; enviar, `esc` o `/clear` resetean `history_pos`. Con `/` activo,
+  `↑/↓`/`tab`/`enter` operan sobre el popup de autocompletado. `PgUp/PgDn` conserva el scroll del
+  transcript.
+- `TuiMsg`: `Redraw`, `Tick`, `Delta`, `TurnDone`, `TurnError`, `ToolStarted`, `ToolFinished`
+  (`detail`, `elapsed_ms`, `diff`), `ToolApproval` (`tool`, `path`, `command`, `diff`, `added`,
+  `removed`), `FilePreview`, `ModelsLoaded`, `ModelsError`.
 - Aprobación: `ToolApproval` activa el modal con `y` (aprobar), `n`/`esc` (rechazar) y `a`
-  (aprobar siempre en el turno, setea `approval_auto`). `handle_event` intercepta esas teclas
-  antes que las pantallas (salvo `Ctrl-C`) y envía un `JobKind.ToolDecision` con `Job.decision`
-  1/2/3 por el mismo canal de jobs; el worker espera en `wait_decision(jobs)` antes de llamar a
-  `dispatch_tool` para `write_file`. `Job.approve_all` transporta `approval_auto` en los turnos
-  siguientes.
+  (aprobar el resto del turno actual; `auto_approve` es local al `run_job`). `handle_event`
+  intercepta esas teclas antes que las pantallas (salvo `Ctrl-C`) y envía un
+  `JobKind.ToolDecision` con `Job.decision` 1/2/3 por el mismo canal de jobs; `PgUp`/`PgDn`/`↑`/`↓`
+  mueven `approval_scroll`. El worker espera en `wait_decision(jobs)` antes de ejecutar
+  `write_file` o `run_command` según `mode_*_requires_approval`.
+- `Job`: `kind`, `model`, `prompt`, `policy`, `mode`, `decision`; `JobKind.Cancel` permite al
+  worker sondear el canal (`drain_cancel`) durante el stream y cortar vía
+  `router.stream_complete_cancel` (el `esc` en Chat con `busy` lo envía y pone `status=canceling`).
 - El reducer `update()` es puro/simple y devuelve `tui.Action`; los tests lo ejercitan directo.
-- `handle_event()` mapea teclas por pantalla; `Ctrl-C` sale; `Ctrl-O` alterna `expand_tools`;
-  `Ctrl-B` oculta/muestra el panel, `Ctrl-T` alterna `DIFF`/`FILE`, y con input vacío
-  `Ctrl-U`/`Ctrl-D` hacen scroll del panel.
+- `handle_event()` mapea teclas por pantalla; `Ctrl-C` sale; `Shift-Tab` cicla modo; `Ctrl-O`
+  alterna `expand_tools`; `Ctrl-Y` copia el último bloque de código (`clip_request` → OSC 52 en
+  `run_tui` + toast); `Ctrl-B` oculta/muestra el panel, `Ctrl-T` alterna `DIFF`/`FILE`, y con input
+  vacío `Ctrl-U`/`Ctrl-D` hacen scroll del panel y `Ctrl-N`/`Ctrl-P` recorren los archivos cacheados.
 
 ### Renderer de chat (`build_display`)
 
-Cada `DisplayLine` lleva `prefix`, `body` (texto plano, útil para tests) y `spans: Vec<StyledSpan>`
-(`kind` semántico). Estilos resueltos en `span_style()` / `prefix_style()` / `body_style()`;
-`line_bg()` elige el fondo de fila (`base`, `surface` para tarjetas/código/tablas, `select_bg`
-para la burbuja del usuario).
+Cada `DisplayLine` lleva `prefix`, `body` (texto plano, útil para tests), `spans: Vec<StyledSpan>`
+(`kind` semántico), `bg_w` (ancho fijo opcional de burbuja) y `gutter` (`"│"` para el riel de
+turno). Estilos resueltos en `span_style()` / `prefix_style()` / `body_style()`; `line_bg()` elige
+el fondo de fila (`base`, `surface` para tarjetas/código/tablas, `select_bg` para la burbuja del
+usuario).
 
-Anchos: `line_w = cols - 8` (interior del transcript tras root `2×1` + transcript `2×2`) y
-`body_cols = line_w - 4 = cols - 12` para el prefijo máximo `  │ `/`  ⎿ ` (4 cols). Las tarjetas y
-edges se dibujan a `line_w`; el contenido de tool card a `body_cols - 2`.
+Anchos: `layout_metrics(cols)` deriva `pad_x` (`1` si `cols < 60`, si no `2`) y
+`line_w = cols - (4·pad_x + 2)` (el `+2` es el riel de turno), `body_cols = line_w - 4`. Las
+tarjetas y edges se dibujan a `line_w`; el contenido de tool card a `body_cols - 2`. En split
+(`build_display_inner(s, cols - panel_w, actual_cols)`) el `pad_x` sale del ancho real del terminal.
 
 Markdown soportado:
 
-- **Tipografía bold**: `text`, `you`, `assistant`, listas y celdas usan `#FAFAFA` + bold; la
-  jerarquía visual usa pills/barras/reglas, no tamaño de fuente.
-- **Headings** `#`–`####`: H1 pill `▌ Título` sobre `accent_dim` + regla `━`; H2 `▌` ámbar bold;
+- **Tipografía sobria**: `text`, `you`, `assistant`, listas y celdas usan `#FAFAFA` en peso
+  regular; bold reservado a headings/énfasis/inline code/badges. La jerarquía usa pills, barras y
+  reglas, no tamaño de fuente.
+- **Headings** `#`–`####`: H1 pill `▌ Título` sobre `accent_dim` + regla `━`; H2 `▌` bone bold;
   H3 `▸` y H4 `·` peach bold.
 - **Listas** `-`, `*`, `+`, `•`, `1.`: bullet `●` (nivel 0) o `▸` (anidadas) en acento; sangría
   colgante; wrap sobre el ancho disponible menos indent.
@@ -214,10 +233,13 @@ Markdown soportado:
   `code_bg` + bold, enlaces `[label](url)` subrayados (`link` + `link_url`); marcadores sin cerrar
   se muestran literales (streaming estable).
 - **Code fences** ```` ```lang ````: tarjeta `┌─ lang ───` (badge `code_lang`), líneas con prefijo
-  `  │ ` y fondo `surface`, cierre `└───`; fences internos `diff`/`patch` clasifican cabeceras
-  (`diff_header`), hunks (`diff_hunk`), `+` (`diff_add`), `-` (`diff_del`) y notas.
+  `  │ ` y fondo `surface`, cierre `└───`. Bloques de ≥4 líneas muestran gutter de números
+  (`line_no`: `12 │ `), el wrap usa `↳ ` (`code_wrap`) y `syntax.blood` colorea strings
+  (`code_str`), keywords (`code_kw`), números (`code_num`), comentarios (`code_comment`) y
+  puntuación (`code_punct`) en `json`/`ts`/`js`/`py`/`sh`; fences `diff`/`patch` clasifican
+  cabeceras (`diff_header`), hunks (`diff_hunk`), `+` (`diff_add`), `-` (`diff_del`) y notas.
 - **Tablas GFM**: `| a | b |` + separador `:---`/`---:`/`:---:` → rejilla `┌┬┐ / ├┼┤ / └┴┘` con
-  cabeceras ámbar (`table_head`), alineación por columna y wrap de celdas si no cabe
+  cabeceras bone bold (`table_head`), alineación por columna y wrap de celdas si no cabe
   (`build_table`); si ni el mínimo cabe, se renderiza como texto.
 - **Blockquotes** `> `: barra `▌` + texto italic subtext.
 - **HR** `---` / `***` / `___`: línea `─` en `heading_rule`.
@@ -225,25 +247,34 @@ Markdown soportado:
 
 Bloques de transcript:
 
-- **Usuario**: burbuja a todo el ancho con `you_pad` arriba/abajo sobre `select_bg`, prefijo `❯ `
-  (continuación `  `) y texto bold; wrap a `body_cols + 2`.
-- **Assistant**: markdown con prefijo `⏺ ` y continuación `  `; al completar el turno, si
-  `TranscriptEntry.meta` no está vacío se añade `◷ 2.7s · 908 tok · via p/m` (`kind: "meta"`).
-- **Tool calls**: tarjeta `╭─ ● <header> ─── ✓ done ` con badge de estado (`status_done` teal o
-  `status_run` sangre + spinner), borde `card_border`/`card_border_run`; cuerpo `│ ` con preview
-  inline `  ⎿ <l1>` y hint `… +N lines · ctrl+o to expand`; expandido (`ctrl+o`) muestra hasta 400
-  líneas con `  ⎿ ` / `    `; cierre `╰───`. Si corre, `tool_running` pinta spinner y borde acento.
+- **Usuario**: burbuja `select_bg` ajustada al contenido (máx. 80% de `line_w`, `bg_w`), `you_pad`
+  arriba/abajo, prefijo `▌ ` en acento (continuación `  `) y texto regular; fuera del riel de turno.
+- **Assistant**: markdown con prefijo `⏺ ` y continuación `  `, con riel `│` en `gutter`; al
+  completar el turno, si `TranscriptEntry.meta` no está vacío se añade
+  `◷ 2.7s · 908 tok · via p/m` (`kind: "meta"`).
+- **Tool calls**: `TranscriptEntry` guarda `tool`, `diff` y `ms`; tarjeta
+  `╭─ ✎ <header> ─── ✓ done ` con icono por tool (`✎` write, `◫` read, `▤` list, `❯` bash),
+  badge de estado (`status_done` teal o `status_run` sangre + spinner) con duración
+  (`✓ 84ms`), borde `card_border`/`card_border_run`; cuerpo `│ ` con diff inline coloreado
+  (`diff_add`/`diff_del`, hasta 6 líneas en collapsed), preview `  ⎿ <l1>` y hint
+  `… +N lines · ctrl+o to expand`; expandido (`ctrl+o`) muestra hasta 400 líneas con `  ⎿ ` / `    `
+  y cards individuales. Tools consecutivas en collapsed se agrupan en una card
+  `╭─ ◫ 1 read · 1 write ─── ✓ done ` con una fila por tool (`│  ✎ Write(...)  ✓ 42ms`) y un hint
+  `ctrl+o to expand`; cierre `╰───`.
 - **Error**: tarjeta `╭─ ✗ error ───` con borde/texto rojos y cuerpo `│ `.
 - **Sistema/hint/result**: prefijo de rol (`· `, `  `), texto overlay/subtext.
 - **Panel de archivo/diff**: con `cols >= 108` (`PANEL_MIN_COLS`) Chat divide transcript y panel
   (ancho `38%` clamped `36..64`, `border: .LeftThin`, padding `1×0`): header `✎ ruta +N −M  DIFF`
-  (o `FILE`), contenido con `preview_diff_lines` (`+` teal, `-` rojo, contexto subtext) o
-  `preview_content_lines` (números de línea overlay + código), scroll por `panel_scroll` y footer
-  de atajos. El transcript se renderiza con `build_display_inner(s, cols - panel_w, cols)` para
-  wrappear al ancho restante; en terminales angostos `build_display` agrega una tarjeta inline
-  con el diff/archivo (hasta 18 líneas + hint). El modal de aprobación (`draw_approval`) usa
-  `v.overlay("approval", ...)` centrado, se dimensiona al diff (cap por `rows`) y muestra keycaps
-  `y`/`n`/`a`.
+  (o `FILE`) con contador de tabs `‹ 2/3 ›` cuando hay varios archivos cacheados (`ctrl+n`/`ctrl+p`
+  rotan `file_idx` y resetean `panel_scroll`), contenido con `preview_diff_lines` (`+` teal, `-`
+  rojo, contexto subtext) o `preview_content_lines` (números de línea overlay + código), scroll
+  por `panel_scroll`, rail de scroll a la derecha y footer con posición `a–b/N` + atajos. El
+  transcript se renderiza con `build_display_inner(s, cols - panel_w, cols)` para wrappear al ancho
+  restante; en terminales angostos `build_display` agrega una tarjeta inline con el diff/archivo
+  (hasta 18 líneas + hint) y el mismo contador de tabs. El modal de aprobación (`draw_approval`)
+  usa `v.overlay("approval", ...)` centrado y **scrollable** (`approval_scroll`, `PgUp/PgDn`/`↑/↓`/
+  `ctrl+u`/`ctrl+d`): para `write_file` muestra diff + contadores; para `run_command` muestra el
+  comando envuelto en `$ ` (`command_preview_lines`); keycaps `y`/`n`/`a` (`a` = resto del turno).
 
 Streaming:
 
@@ -254,44 +285,57 @@ Streaming:
 
 ### Layout y tokens
 
-- Root: `padding 2×1`, fondo `#09090B`; header, transcript, Models y statusline suman padding
-  horizontal `2` para alinear `❯` (columna 5) con el interior del composer.
+- Root: `padding pad_x×1`, fondo `#09090B`, `pad_x = layout_metrics(cols).pad_x` (`1` si
+  `cols < 60`, si no `2`); header, transcript, Models y statusline usan el mismo `pad_x`.
 - Header: marca `⢿ flm` (dot braille Blood + wordmark bone bold), breadcrumb `›` en
-  `border_focus` y pill ` CHAT ` / ` MENU ` / ` MODELS ` (`select_bg`); divider hairline.
-- Chat: transcript `justify: .End`, composer redondeado con padding `1×1` y borde que pulsa
-  (`#5A1520` ↔ `#52525B`) mientras `busy`; statusline con pill del modelo, cwd bold, `write`/
-  `shell` `ON` en ámbar y spinner/`● ready` a la derecha. Se inserta un spacer entre todos los
-  bloques del transcript. Con panel abierto, `v.row` contiene transcript (`Fill`) + panel
-  (`fixed`); el ancho del panel se calcula antes de `build_display_inner` para que el wrap del
-  transcript sea exacto.
-- Alturas: `view_h = rows - 10` en Chat (header 1 + divider 1 + composer 5 + status 1 + padding
-  vertical 2); `draw_models` usa `rows - 5` y descuenta header/hint.
+  `border_focus` y pill ` CHAT ` / ` MENU ` / ` MODELS ` (`select_bg`); divider hairline; cuando
+  Chat está scrolleado (`scroll > 0`) muestra pill derecha `↑ N líneas`.
+- Chat: transcript `justify: .End` con empty state efímero (saludo + chips `/model`, `/mode`,
+  `/write`, `/shell`) cuando no hay mensajes; riel de turno `│ ` de 2 cols al inicio de cada línea;
+  rail de scroll de 1 col a la derecha cuando `total > view_h`; composer redondeado multilínea
+  (`input_height = clamp(line_count, 1, 4)`) con borde que pulsa (`#5A1520` ↔ `#52525B`) mientras
+  `busy` y popup de sugerencias `/` (fila de pills sobre el composer) cuando el input empieza con
+  `/` sin espacios. Se inserta un spacer entre entradas del transcript. Con panel abierto,
+  `v.row` contiene transcript (`Fill`), rail (`fixed 1` si aplica) y panel (`fixed`); el ancho del
+  panel se calcula antes de `build_display_inner` para que el wrap sea exacto.
+- Statusline: pill de modo (`plan`/`build` subtext/text, `auto` ámbar, `yolo` rojo sobre
+  `select_bg`) + pill del modelo + cwd (si `cols >= 78`) + `write`/`shell` `ON` en ámbar (compactos
+  a `w`/`s` si `cols < 78`); derecha: toast efímero, o spinner/`cancelando…` + `esc cancelar`
+  mientras `busy`, o `✗ error`, o contexto (`▰▰▱▱ 8.2k/128k`, solo `cols >= 96` con modelo y tokens)
+  + `● ready`. Las métricas por turno viven solo en el footer del mensaje.
+- Alturas: `view_h = rows - (9 + input_height + slash_popup)` en Chat; `draw_models` usa
+  `rows - 5` y descuenta header/hint.
 - Home sin modal: contenido directo sobre `#09090B` (sin card/borde/fondo `surface`) usando
   `home_layout(rows, art_h, big)` de `home_layout.blood`. Lockup braille responsive (`74×10` si
   `rows >= 40 && cols >= 86`, estándar `60×8` si `rows >= 36 && cols >= 70`, compacto `46×6` si no);
-  columna de ancho `art.w` centrada horizontalmente, `top_gap = (rows - 5 - content_h) / 2` desde
-  `y = 3` (debajo de header/divider). Contenido big: logo, spacer, tagline centrada, spacer, divider
-  acento, spacer, `MENU`, spacer, 6 filas `menu_entry` (no seleccionadas con fondo `base`,
-  seleccionada `select_bg`), spacer, divider `border`, spacer, keycaps. Compact: logo, tagline
-  centrada, spacer, `MENU`, 6 filas, keycaps. Header y statusline se dibujan en `y=1`, `y=2` y
-  `y=rows-2`; el intro replica exactamente esas filas y el menú en su frame final para que el
-  relevo a la TUI no tenga salto.
+  columna de ancho `art.w` centrada horizontalmente, logo centrado en el cuerpo (`top_gap` desde
+  `y = 3`, debajo de header/divider) y sin movimiento vertical durante la convergencia. Debajo:
+  tagline centrada (3 filas de aire en big, directa en compact) y `MENU` anclado abajo
+  (`menu_y = rows - 9`) con 6 filas `menu_entry` (no seleccionadas con fondo `base`, seleccionada
+  `select_bg`); sin divisor rojo, sin divisor inferior ni línea de keycaps. Header y statusline se
+  dibujan en `y=1`, `y=2` y `y=rows-2`; el intro replica exactamente esas filas y el menú en su
+  frame final para que el relevo a la TUI no tenga salto.
 - Tokens: base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`, overlay
   `#71717A`, text `#FAFAFA`, subtext `#A1A1AA`, acento Blood `#DC1F3A`, accent_dim `#5A1520`,
   error `#FF4057`, success `#4ADE80`, warning `#FBBF24`, link `#7DD3FC`, bordes `#27272A` /
-  `#52525B`.
+  `#52525B`. `FLM_THEME=mono` (o `NO_COLOR`, con fallback `FLM_INTRO_THEME=mono` para el intro)
+  cambia `Rose` a una rampa gris (`rose_for(true)`) vía `theme_mono_env()`.
 
 ### Concurrencia y ticker
 
 - El worker (`fork`) no puede tocar servicios no-shareable: por eso `run_command` usa
   `std.sys.command("sh")` + `-c` en vez de `shell_command` (`std.sys.Env` bloqueaba el fork).
 - El ticker (`ticker_loop`) duerme con `std.sys.Clock.sleep(std.time.nanos(80_000_000))` y envía
-  `TuiMsg.Tick`; el reducer solo devuelve `Redraw` si `busy`, si Models está cargando o en Home
-  cada 4 ticks (pulso de la gota). Al cerrar la TUI se cierran `jobs` e `inbox`, los forks
-  terminan y se liberan sinks/canales.
+  `TuiMsg.Tick`; el reducer solo devuelve `Redraw` si `busy`, si Models está cargando, si hay toast
+  activo o en Home cada 4 ticks (pulso de la gota). Al cerrar la TUI se cierran `jobs` e `inbox`,
+  los forks terminan y se liberan sinks/canales.
 - `WakeChannel` + `Waker` despiertan el loop de la TUI para cada mensaje o tick.
-- `update(.Tick)` devuelve `Redraw` si `busy`, si Models está cargando, o en Home cuando
-  `(spin % 4) == 0` (~3 fps) para el pulso del highlight de la gota; en el resto no redibuja.
+- `update(.Tick)` devuelve `Redraw` si `busy`, si Models está cargando, si hay toast, o en Home
+  cuando `(spin % 4) == 0` (~3 fps) para el pulso del highlight de la gota; en el resto no redibuja.
+- Cancelación: `esc` con `busy` envía `JobKind.Cancel`; `run_job` pasa `{ => drain_cancel(jobs) }`
+  como probe a `router.stream_complete_cancel`, que chequea antes de cada `read_body` y devuelve
+  `CompletionOutcome.cancelled = true` con lo parcial ya streameado; `TurnDone` muestra
+  `turno cancelado` si no hubo texto. El `Stream` sigue sujeto a los timeouts del cliente.
 
 ## 7. Herramientas y seguridad
 
@@ -299,14 +343,26 @@ Streaming:
 | --- | --- | --- |
 | `read_file` | Lee archivo (límite de tamaño en `tools.blood`) | siempre |
 | `list_dir` | Lista directorio | siempre |
-| `write_file` | Escribe archivo | `ToolPolicy.write` (OFF) |
-| `run_command` | Ejecuta comando shell | `ToolPolicy.shell` (OFF) |
+| `write_file` | Escribe archivo | `ToolPolicy.write` + modo/aprobación |
+| `run_command` | Ejecuta comando shell | `ToolPolicy.shell` + modo/aprobación |
 
-- Activación: `/write`, `/shell` en chat; `space` sobre el item en Home; flags `--write`/`--shell`
-  en `flm agent`.
-- Con `write` activo, la TUI pide **aprobación por escritura** (`y`/`n`/`a`) mostrando un diff
-  antes de ejecutar `write_file`; `a` auto-aprueba el resto del turno y los siguientes mientras
-  `approval_auto` siga activo (se guarda en `TuiState`). El `run_command` headless no cambia.
+Modos (`mode.blood`, default `build`, `--mode`/`config.json` lo sobreescriben por sesión):
+
+| Modo | `write_file` | `run_command` | Tool specs | Prompt |
+| --- | --- | --- | --- | --- |
+| `plan` | denegado | denegado | solo `read_file`/`list_dir` | propone plan, sin ejecutar |
+| `build` | aprobación con diff | aprobación con comando | todas | confirmación por la UI |
+| `auto` | auto + `FilePreview` | aprobación con comando | todas | edita directo, confirma shell |
+| `yolo` | auto + `FilePreview` | auto | todas | autónomo sin preguntar |
+
+- `ToolPolicy` se deriva con `mode_policy(mode)`; `/write` `/shell` (o `space` en Home) restringen
+  capabilities en modos no-`plan`; en `plan` responden `plan es solo lectura`. `shift+tab` cicla
+  `plan → build → auto → yolo → plan` y resetea `policy` al default del modo.
+- Con `build`, `write_file` pide **aprobación** (`y`/`n`/`a`) mostrando un diff y `run_command`
+  muestra el comando a ejecutar; `a` auto-aprueba el resto del turno actual (el flag `auto_approve`
+  es local al `run_job`, no persiste entre turnos). Con `auto` sólo `run_command` pide aprobación;
+  con `yolo` nada pide aprobación. En headless (`flm agent`) no hay UI interactiva: `plan` fuerza
+  solo lectura, `build` respeta `--write`/`--shell`, `auto` habilita write y `yolo` ambas.
 - Si una tool está denegada, el resultado devuelto al modelo explica el motivo; no se ejecuta.
 - No hay eval de strings de usuario en shell fuera de `run_command`; el binario no abre red más
   allá de los endpoints configurados.
@@ -346,8 +402,9 @@ Ver [`docs/INTRO.md`](INTRO.md). Puntos clave: `DROP_FRAMES`/`IMPACT_FRAME`, `RE
 `PULSE_FRAME`, `TAGLINE_FRAME`, `HINT_FRAME`, `CONVERGE_START`/`CONVERGE_END`, `TOTAL_FRAMES`;
 geometría, look modes y colores en `ascii_logo.blood` (`build_logo`, `build_logo_large`,
 `glyph_for_pattern`, `tint_rgb`, `LogoCell.rank` radial, `wave_glyph`, `mix_rgb`). La fase
-`CONVERGE_START..CONVERGE_END` mueve el logo a `home_layout().logo_y`, funde ambiente/hint/onda y
-revela header/status/menú idénticos al Home; el hold final mantiene `settle=1` (colores Home).
+`CONVERGE_START..CONVERGE_END` mantiene el logo y la tagline en su posición centrada
+(`home_layout().logo_y`/`tagline_y`), funde ambiente/hint/onda y revela header/status/menú anclado
+abajo, idénticos al Home; el hold final mantiene `settle=1` (colores Home).
 `FLM_INTRO_LOOK=braille|blocks|dots|ascii` y `FLM_INTRO_THEME=arterial|mono` ajustan glifo y
 paleta; `FLM_REDUCED_MOTION=1` muestra el Home final estático ~1.2 s.
 

@@ -8,4 +8,11 @@ test "parse_config reads a generic OpenAI-compatible config" {
     assert cfg.modelsAPI == "https://api.example.com/v1/models"
     assert cfg.envVar == "ROUTER_API_KEY"
     assert cfg.defaultModel == "auto"
+    assert config_mode(cfg) == AgentMode.Build
+    let with_mode = r#"{"provider":"openai-compatible","name":"Mi Router","baseURL":"https://api.example.com/v1","modelsAPI":"https://api.example.com/v1/models","envVar":"ROUTER_API_KEY","defaultModel":"auto","mode":"yolo"}"#
+    let cfg2 = parse_config(with_mode)?
+    assert config_mode(cfg2) == AgentMode.Yolo
+    let bad_mode = r#"{"provider":"openai-compatible","name":"Mi Router","baseURL":"https://api.example.com/v1","modelsAPI":"https://api.example.com/v1/models","envVar":"ROUTER_API_KEY","defaultModel":"auto","mode":"nope"}"#
+    let cfg3 = parse_config(bad_mode)?
+    assert config_mode(cfg3) == AgentMode.Build
 }

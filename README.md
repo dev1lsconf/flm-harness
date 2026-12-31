@@ -27,33 +27,30 @@ Interfaz minimalista y oscura con identidad **Blood** (acento arterial `#DC1F3A`
 
 - **Un comando, un binario**: `flm` abre la TUI; `flm models`, `flm chat`, `flm agent` y `flm help`
   siguen disponibles para scripting.
-- **Intro animado Blood → Home**: gota braille `⢿` con estela que cae, impacta con anillo radial y
-  chispas, y dispara el reveal radial del lockup braille de alta resolución (gota halftone/dither
-  + `FLM` geométrico, responsive `74×10`/`60×8`/`46×6`) con easing y flash, gloss doble, onda
-  braille animada, fondo de lluvia braille + motas, tagline escalonada `FLM 0.1.0 · Fast · Lean ·
-  Minimal` y hint (~4.2 s). En la fase final el ambiente se disipa, el logo sube y el menú, header
-  y statusline aparecen debajo hasta quedar idénticos al Home (sin modal), para un handoff sin
-  salto al entrar a la TUI. Se omite con cualquier tecla, `FLM_NO_INTRO=1` o
-  `FLM_REDUCED_MOTION=1` (Home estático). Look/theme: `FLM_INTRO_LOOK=braille|blocks|dots|ascii` y
-  `FLM_INTRO_THEME=arterial|mono`.
-- **Home sin modal**: lockup, tagline centrada, `MENU`, filas con descripción, divisores y keycaps
-  directamente sobre `#09090B` (comparte layout con el intro vía `home_layout.blood`); el
-  highlight de la gota pulsa en idle.
-- **Panel lateral + aprobación**: al escribir un archivo con `write_file` aparece un modal con el
-  diff y `y` aprobar / `n` rechazar / `a` aprobar siempre en el turno; tras aprobar, el archivo se
-  muestra en un panel lateral 60/40 (cuando `cols >= 108`) con header `✎ ruta +N −M [DIFF]`, diff
-  coloreado o contenido con números de línea, scroll y fallback a tarjeta inline en terminales
-  angostos (`ctrl+b` ocultar/mostrar, `ctrl+t` diff/archivo, `ctrl+u`/`ctrl+d` scroll).
-- **Chat estructurado**: markdown enriquecido (H1 en pill, headings con color, listas,
-  negrita/énfasis, code fences en tarjeta `┌─ lang`, diffs y tablas GFM), tool calls como tarjetas
-  con badges de estado, burbuja de prompt, footer de turno, streaming con cursor, historial de
-  prompts con `↑`/`↓` y `ctrl+o` para expandir outputs.
+- **Home**: lockup y tagline centrados con menú de opciones (Chat, Models, permisos, salir).
+- **Panel lateral + aprobación**: al escribir un archivo con `write_file` aparece un modal
+  desplazable con el diff y `y` aprobar / `n` rechazar / `a` aprobar el resto del turno; con
+  `run_command` se pide confirmación mostrando el comando en shell. Tras aprobar, el archivo se
+  muestra en un panel lateral 60/40 (cuando `cols >= 108`) con tabs para los archivos cacheados
+  (`ctrl+n`/`ctrl+p`), diff coloreado o contenido con números de línea, barra de scroll y fallback
+  a tarjeta inline (`ctrl+b` ocultar/mostrar, `ctrl+t` diff/archivo, `ctrl+u`/`ctrl+d` scroll).
+- **Modos de operación**: `plan` (solo lectura + plan), `build` (write/shell con aprobación),
+  `auto` (escritura auto-aprobada, shell con confirmación) y `yolo` (todo auto-aprobado). Se
+  cambian con `shift+tab`, `/mode <name>` o `--mode`/`mode` en config; pill en la statusline.
+- **Chat estructurado**: markdown enriquecido (H1 en pill, headings sobrios, listas,
+  negrita/énfasis, code fences con números de línea, syntax highlight y wrap visible, diffs y
+  tablas GFM), tool cards con icono/duración/agrupación y diff inline, riel de turno, burbuja de
+  prompt ajustada al contenido, footer de turno, streaming con cursor, historial de prompts con
+  `↑`/`↓`, rail de scroll, empty state efímero, composer multilínea con popup `/`, `ctrl+y` copia
+  el último bloque de código y `ctrl+o` expande outputs.
 - **Cliente OpenAI-compatible**: streaming SSE con reintentos/backoff, catálogo de modelos con
   detección de tools vía `supported_parameters` y headers de trazabilidad `X-Routed-Via` /
   `X-Request-Id`.
-- **Tool policy segura**: `write_file` y `run_command` están **OFF por defecto** (`/write`,
-  `/shell` o `space` en el menú para activar); con `write` activo, cada escritura pide aprobación
-  con diff antes de tocar el disco.
+- **Tool policy y modos**: por defecto arranca en `build` (write/shell permitidos con aprobación);
+  `plan` bloquea escrituras/shell, `plan`/`build`/`auto`/`yolo` se reflejan en la statusline y
+  `write`/`shell` se pueden restringir con `/write`, `/shell` o `space` en el menú.
+- **Tema monocromo**: `FLM_THEME=mono` (o `NO_COLOR`) convierte la TUI (y el intro) a una rampa
+  gris; `FLM_INTRO_THEME` sigue funcionando como fallback para el intro.
 - **Docs y skills oficiales**: guía completa en [`docs/GUIDE.md`](docs/GUIDE.md), marca en
   [`docs/BRAND.md`](docs/BRAND.md), intro en [`docs/INTRO.md`](docs/INTRO.md), skills en `skills/`.
 
@@ -93,11 +90,14 @@ El binario resultante (~3.0 MB) no tiene dependencias de runtime.
   "baseURL": "https://api.example.com/v1",
   "modelsAPI": "https://api.example.com/v1/models",
   "envVar": "ROUTER_API_KEY",
-  "defaultModel": "auto"
+  "defaultModel": "auto",
+  "mode": "build"
 }
 ```
 
 - Copia desplegable: `~/.config/flm-harness/config.json`.
+- `mode` es opcional (`plan`, `build`, `auto`, `yolo`); si falta o es inválido se usa `build` y
+  `--mode` en la CLI lo sobreescribe por sesión.
 - API key: la variable de entorno indicada en `envVar` (por ejemplo `ROUTER_API_KEY`) o
   `~/.config/flm-harness/api-key` (modo `0600`).
 - TLS: `http.tls.Live` + `tls.Unaudited` con el trust bundle del sistema.
@@ -105,14 +105,18 @@ El binario resultante (~3.0 MB) no tiene dependencias de runtime.
 ## Comandos
 
 ```sh
-flm                                           # TUI: Menu · Chat · Models (+ intro)
-flm tui                                       # alias explícito de la TUI
+flm [--mode M]                                # TUI: Menu · Chat · Models (+ intro)
+flm tui [--mode M]                            # alias explícito de la TUI
 flm models                                    # catálogo: total / ready / ready+tools
 flm chat [--model M] [--stream] <texto>       # completion; --stream usa SSE
-flm agent [--model M] [--write] [--shell] [--max-steps N] <texto>
+flm agent [--model M] [--mode M] [--write] [--shell] [--max-steps N] <texto>
                                               # loop de tool-calling
 flm help                                      # ayuda
 ```
+
+`--mode` acepta `plan`, `build`, `auto` o `yolo`. En `flm agent` (headless, sin aprobaciones
+interactivas): `plan` fuerza solo lectura, `build` respeta `--write`/`--shell`, `auto` habilita
+escritura y `yolo` habilita ambas tools.
 
 Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
 
@@ -120,21 +124,17 @@ Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
 
 ### Flujo y pantallas
 
-![Home de flm-harness sin modal: lockup braille FLM, tagline centrada, menú y keycaps](docs/assets/home.png)
+![Home de flm-harness](docs/assets/home.png)
 
-- **Intro** (`~4.2 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva,
-  `FLM_REDUCED_MOTION=1` muestra el Home final estático): gota braille cayendo con estela →
-  impacto, onda radial y chispas → reveal radial con easing y flash → gloss doble → onda braille y
-  ambiente → tagline/hint → **convergencia al Home** (logo sube, menú/header/status aparecen) →
-  hold breve idéntico al primer frame de la TUI.
 - **Menu**: `j/k` o `↑/↓` navega, `enter` entra, `space` activa/desactiva `write_file` /
-  `run_command`, `q` sale. Home sin modal sobre el fondo, lockup braille responsive, filas con
-  descripción (`abrir chat`, `permitir escritura`, …), banda `select_bg` en la selección y
-  keycaps de ayuda. Opciones: Chat, Models, write_file, run_command, Clear transcript, Quit.
-- **Chat**: `enter` envía, `↑/↓` recorre el historial de prompts enviados (input vacío: último
-  prompt; `↓` vuelve al borrador), `PgUp/PgDn` ±10 líneas, `Home`/`End` van al tope/final,
-  `esc` vuelve al menú (o limpia el input), `ctrl+o` expande/colapsa outputs de tools, `Ctrl-C`
-  sale.
+  `run_command`, `q` sale. Opciones: Chat, Models, write_file, run_command, Clear transcript, Quit.
+- **Chat**: `enter` envía, `shift+enter`/`ctrl+j` inserta salto de línea (composer multilínea
+  hasta 4 filas), `↑/↓` recorre el historial de prompts (input vacío: último prompt; `↓` vuelve al
+  borrador), `PgUp/PgDn` ±10 líneas, `Home`/`End` van al tope/final, `esc` cancela el turno en
+  curso mientras trabaja o vuelve al menú/limpia el input si está idle, `/` abre el autocompletado
+  de comandos (`↑/↓`, `tab`/`enter` para aplicar, `esc` para cerrar), `ctrl+y` copia el último
+  bloque de código, `ctrl+o` expande/colapsa outputs de tools, `ctrl+n`/`ctrl+p` cambian de archivo
+  en el panel, `shift+tab` cicla el modo, `Ctrl-C` sale.
 - **Models**: catálogo real con contexto (`128k`), tools y estado ready; fila seleccionada con
   fondo `#18181B`; `j/k` mueve, `enter` fija, `r` recarga, `esc` vuelve.
 
@@ -143,51 +143,63 @@ Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
 | Comando | Acción |
 | --- | --- |
 | `/help` | Lista de comandos y teclas |
+| `/mode [plan\|build\|auto\|yolo]` | Muestra o fija el modo de operación |
 | `/model [id]` | Fija el modelo o abre el picker si no lleva id |
 | `/clear` | Limpia el transcript |
-| `/write` | Alterna permiso `write_file` |
-| `/shell` | Alterna permiso `run_command` |
+| `/write` | Alterna permiso `write_file` (bloqueado en `plan`) |
+| `/shell` | Alterna permiso `run_command` (bloqueado en `plan`) |
 | `/quit` | Sale de la TUI |
 
 Comandos desconocidos no se envían al modelo: generan una nota local.
 
 ### Render del chat
 
-- **Tipografía bold**: prosa, listas y encabezados se dibujan en peso bold (`#FAFAFA`) para
-  compensar la densidad del terminal; la jerarquía se agranda con pills, barras y reglas, no con
-  un tamaño de fuente interno (la fuente la controla el emulador).
+- **Jerarquía sobria**: prosa regular (`#FAFAFA`), bold reservado a headings, énfasis, inline code
+  y badges; el acento Blood queda para usuario/foco/activo y amber/teal/red solo semánticos.
 - **Markdown estructurado**:
-  - H1 como pill `▌ Título` sobre `accent_dim` con regla `━`; H2 `▌` ámbar; H3+ `▸` / `·` peach.
+  - H1 como pill `▌ Título` sobre `accent_dim` con regla `━`; H2 `▌` bone bold; H3+ `▸` / `·`
+    peach.
   - Listas `●` (nivel 0) y `▸` (anidadas) con sangría colgante; `**negrita**` en sangre,
     `*énfasis*`, `~~tachado~~`, código inline con fondo `code_bg` y `[enlaces](url)` subrayados.
-  - Fences ```` ```lang ```` en tarjeta `┌─ lang ───` / `│` / `└───`; fences `diff`/`patch` con
-    `+` verde, `-` rojo, `@@` ámbar y cabeceras dim.
-  - Tablas GFM dibujadas con rejilla `┌┬┐` / `├┼┤` / `└┴┘`, cabeceras ámbar y alineación
+  - Fences ```` ```lang ```` en tarjeta `┌─ lang ───` / `│` / `└───`; a partir de 4 líneas
+    muestran gutter de números (`line_no`), wrap visible (`↳`) y syntax highlight liviano para
+    JSON/JS/TS/PY/SH; fences `diff`/`patch` con `+` verde, `-` rojo, `@@` ámbar y cabeceras dim.
+    `ctrl+y` copia el último bloque.
+  - Tablas GFM dibujadas con rejilla `┌┬┐` / `├┼┤` / `└┴┘`, cabeceras bone bold y alineación
     `:---` / `---:` / `:---:`; celdas con wrap automático si la tabla no cabe.
   - Blockquotes con barra `▌` y reglas horizontales `─`.
-- **Burbuja de prompt**: el mensaje del usuario va en una banda `select_bg` con padding vertical,
-  `❯` en acento y texto bold.
-- **Tool calls como tarjetas**: `╭─ ● Read(README.md) ───── ✓ done`, badge de estado
-  (`⠋ running` / `✓ done`), preview inline `  ⎿ …`, hint `… +N lines · ctrl+o to expand`; con
-  `ctrl+o` se expande a `  ⎿ ` / `    ` bajo el mismo borde `╰───`. Mientras corre, borde sangre y
-  spinner.
+- **Burbuja de prompt**: banda `select_bg` ajustada al contenido (máx. ~80% del ancho) con barra
+  `▌` en acento y texto regular; el resto del turno se agrupa con un riel vertical tenue `│`.
+- **Tool cards**: icono por tool (`✎` write, `◫` read, `▤` list, `❯` bash), badge de estado con
+  duración (`⠋ running` / `✓ 84ms` / `✓ done`), preview inline `  ⎿ …`, diff inline coloreado en
+  write y hint `… +N lines · ctrl+o to expand`; tools consecutivas se agrupan (`1 read · 1 write`)
+  y `ctrl+o` expande las cards individuales.
 - **Errores como tarjetas** `╭─ ✗ error ───` con borde y texto rojos.
-- **Footer de turno**: `◷ 2.7s · 908 tok · via p/m` debajo de la respuesta.
+- **Footer de turno**: `◷ 2.7s · 908 tok · via p/m` debajo de la respuesta (única fuente de las
+  métricas por turno; la statusline ya no las duplica).
 - **Streaming**: bloque `⏺` en vivo con markdown parcial, cursor `▌` parpadeante y spinner en la
-  statusline con verbo rotativo + tiempo transcurrido.
+  statusline con verbo rotativo + tiempo transcurrido; mientras trabaja muestra `esc cancelar` y
+  `cancelando…` al pedir cancelación (el worker corta el stream en el próximo chunk).
+- **Empty state y scroll**: al abrir Chat vacío aparece un saludo efímero con chips `/model`,
+  `/mode`, `/write`, `/shell`; con transcript largo hay rail de scroll en el borde derecho y pill
+  `↑ N líneas` en el header cuando estás scrolleado.
 - **Chrome**: header con la marca `⢿ flm` (dot braille en Blood + wordmark bone), breadcrumb `›` y
-  pill suave ` CHAT `; statusline con pill del modelo, cwd bold, `write`/`shell` `ON` en ámbar, y
-  `12.3k tok · 1.5s · ● ready`.
+  pill suave ` CHAT `; statusline con pill de modo (`plan`/`build`/`auto`/`yolo`), pill del
+  modelo, cwd bold, `write`/`shell` `ON` en ámbar, y a la derecha contexto (`▰▰▱▱ 8.2k/128k`
+  cuando hay ventana de modelo y tokens) + `● ready`; se compacta por debajo de ~78 columnas.
+- **Composer**: caja redondeada de altura dinámica (hasta 4 filas) con borde que pulsa mientras
+  `busy` y popup de autocompletado para comandos `/`.
+- **Tema**: `FLM_THEME=mono` / `NO_COLOR` (o `FLM_INTRO_THEME=mono` como fallback) cambia la paleta
+  a una rampa gris; el layout reduce el padding horizontal por debajo de 60 columnas.
 - **Animaciones minimalistas**: ticker a ~12.5 fps solo mientras hay trabajo (`Tick` 80 ms), pulso
-  sutil del borde del composer, cursor de streaming; sin redraws cuando está idle.
+  sutil del borde del composer, cursor de streaming y toasts breves (~2 s); sin redraws en idle.
 - **Reglas de estilo**: sin etiquetas `you`/`me` en el transcript; el header muestra la marca
   `⢿ flm` y la pantalla; línea de ayuda persistente eliminada.
 
 ### Tipografía recomendada
 
-La TUI no puede cambiar la fuente del emulador. Para que el texto se vea grande y grueso,
-recomendamos **JetBrainsMono Nerd Font 15–16 px** (la prosa y los encabezados ya se pintan en
-bold). Recomendado:
+La TUI no puede cambiar la fuente del emulador; la prosa va en peso regular y los headings,
+énfasis y badges en bold. Recomendamos **JetBrainsMono Nerd Font 15–16 px**. Recomendado:
 
 ```ini
 # Ghostty / kitty / Alacritty
@@ -202,10 +214,12 @@ main.blood          CLI + wiring de servicios (HTTP Reactor, TLS, terminal, Cloc
 config.blood        carga de config.json y API key
 router.blood        cliente HTTP compatible con OpenAI: models, complete, stream_complete (SSE + usage)
 tools.blood         schemas y dispatch de read_file/list_dir/write_file/run_command + ToolPolicy
+mode.blood          modos (plan/build/auto/yolo): policy, aprobaciones, prompts y tool specs
 agent.blood         loop headless para `flm agent`
-tui_app.blood       TUI: estado, reducer, markdown renderer, panel/aprobación, draw, worker y ticker
+syntax.blood        syntax highlight liviano por línea (json/ts/js/py/sh)
+tui_app.blood       TUI: estado, reducer, markdown renderer, panel/aprobación, layout, worker y ticker
 ascii_logo.blood    lockup braille FLM: geometría, halftone/dither, look modes y paleta
-home_layout.blood   geometría compartida del Home (posiciones del lockup, tagline, menú y hints)
+home_layout.blood   geometría compartida del Home (posiciones del lockup, tagline y menú)
 intro.blood         renderer raw del intro (ambiente, decode, gloss doble, convergencia al Home)
 *_tests.blood       tests de config, router, tools, agent, TUI e intro
 ```

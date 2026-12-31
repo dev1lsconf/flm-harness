@@ -10,18 +10,25 @@ description: Add or modify agent tools, ToolPolicy permission gates, the headles
 - `tools.blood` — `ToolSpec` schemas (`tool_specs()`), `dispatch_tool(name, args, policy)` and
   `ToolPolicy { write, shell }`. Current tools: `read_file`, `list_dir`, `write_file`,
   `run_command`.
-- `agent.blood` — headless tool-calling loop (`agent_run`) used by `flm agent`.
-- `main.blood` — CLI parsing (`flm`, `tui`, `models`, `chat [--model] [--stream]`, `agent
-  [--model] [--write] [--shell] [--max-steps]`, `help`), root `provide`.
-- `tui_app.blood` — `format_tool_call` for human-readable headers; `/write` `/shell` toggles.
+- `mode.blood` — `AgentMode { Plan, Build, Auto, Yolo }`, `parse_mode`, `mode_cycle`,
+  `mode_policy`, approval rules (`mode_write_requires_approval` / `mode_shell_requires_approval`),
+  `mode_system_prompt` and `tool_specs_for_mode` (plan exposes only read/list).
+- `agent.blood` — headless tool-calling loop (`agent_run(..., mode)`) used by `flm agent`.
+- `main.blood` — CLI parsing (`flm [--mode]`, `tui [--mode]`, `models`, `chat [--model] [--stream]`,
+  `agent [--mode] [--model] [--write] [--shell] [--max-steps]`, `help`), root `provide`.
+- `tui_app.blood` — `format_tool_call` for human-readable headers; `/write` `/shell` toggles and
+  `/mode` / `shift+tab`.
 
 ## Security rules
 
-- `write_file` and `run_command` are **OFF by default**; gate inside `dispatch_tool` using
-  `policy.write` / `policy.shell`; denied tools return a readable error string to the model, never
-  execute. En la TUI, con `write` activo, el worker emite `ToolApproval` y espera una decisión
-  (`JobKind.ToolDecision` 1/2/3) antes de ejecutar `write_file`; rechazar devuelve un error legible
-  sin tocar el disco.
+- Default mode is `build`: `write_file` and `run_command` are allowed **only with approval** in the
+  TUI (diff for write, command confirmation for shell); `plan` denies both and hides them from tool
+  specs; `auto` auto-approves writes but confirms shell; `yolo` auto-approves both. Gate inside
+  `dispatch_tool` using `policy.write` / `policy.shell` (derived from `mode_policy`); denied tools
+  return a readable error string to the model, never execute. En la TUI, el worker emite
+  `ToolApproval` (`tool`, path/command, diff) y espera una decisión (`JobKind.ToolDecision`
+  1/2/3); `a` sólo auto-aprueba el resto del turno actual (`auto_approve` local a `run_job`);
+  rechazar devuelve un error legible sin ejecutar.
 - `run_command` uses `std.sys.command("sh")` + `-c` (not `shell_command`) because `std.sys.Env`
   is not shareable inside a `fork` worker.
 - Validate paths / arguments at tool boundary; do not construct shell strings from unvalidated

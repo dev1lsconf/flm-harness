@@ -1,0 +1,38 @@
+namespace flm_harness
+
+test "modes parse, cycle and name" {
+    assert parse_mode("plan") == .Some(AgentMode.Plan)
+    assert parse_mode(" BUILD ") == .Some(AgentMode.Build)
+    assert parse_mode("auto") == .Some(AgentMode.Auto)
+    assert parse_mode("yolo") == .Some(AgentMode.Yolo)
+    assert parse_mode("nope").is_none()
+    assert mode_cycle(AgentMode.Plan) == AgentMode.Build
+    assert mode_cycle(AgentMode.Build) == AgentMode.Auto
+    assert mode_cycle(AgentMode.Auto) == AgentMode.Yolo
+    assert mode_cycle(AgentMode.Yolo) == AgentMode.Plan
+    assert mode_name(AgentMode.Plan) == "plan"
+    assert mode_name(AgentMode.Build) == "build"
+    assert mode_name(AgentMode.Auto) == "auto"
+    assert mode_name(AgentMode.Yolo) == "yolo"
+}
+
+test "mode policies and approval rules" {
+    let plan = mode_policy(AgentMode.Plan)
+    assert !plan.write && !plan.shell
+    let build = mode_policy(AgentMode.Build)
+    assert build.write && build.shell
+    let auto = mode_policy(AgentMode.Auto)
+    assert auto.write && auto.shell
+    let yolo = mode_policy(AgentMode.Yolo)
+    assert yolo.write && yolo.shell
+    assert mode_write_requires_approval(AgentMode.Build)
+    assert !mode_write_requires_approval(AgentMode.Auto)
+    assert !mode_write_requires_approval(AgentMode.Yolo)
+    assert mode_shell_requires_approval(AgentMode.Build)
+    assert mode_shell_requires_approval(AgentMode.Auto)
+    assert !mode_shell_requires_approval(AgentMode.Yolo)
+    assert tool_specs_for_mode(AgentMode.Plan).len() == 2u64
+    assert tool_specs_for_mode(AgentMode.Build).len() == 4u64
+    assert mode_system_prompt(AgentMode.Plan).contains("PLAN")
+    assert mode_system_prompt(AgentMode.Yolo).contains("YOLO")
+}

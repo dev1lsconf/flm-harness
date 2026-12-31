@@ -4,6 +4,9 @@ pub struct TranscriptEntry {
     pub role: str
     pub text: str
     pub meta: str = ""
+    pub tool: str = ""
+    pub diff: str = ""
+    pub ms: Option<u64> = .None
 }
 
 @derive(Copy, Eq, Show)
@@ -18,6 +21,7 @@ pub enum JobKind {
     Chat
     ListModels
     ToolDecision
+    Cancel
 }
 
 pub struct ModelRow {
@@ -41,8 +45,8 @@ pub struct Job {
     pub model: str
     pub prompt: str
     pub policy: ToolPolicy
+    pub mode: AgentMode = .Build
     pub decision: u8 = 0
-    pub approve_all: bool = false
 }
 
 pub enum TuiMsg {
@@ -52,8 +56,8 @@ pub enum TuiMsg {
     TurnDone { routed_via: str, served_model: str, elapsed_ms: u64, tokens: Option<u64> }
     TurnError { detail: str }
     ToolStarted { name: str, arguments: str }
-    ToolFinished { detail: str }
-    ToolApproval { path: str, diff: str, added: u64, removed: u64 }
+    ToolFinished { detail: str, elapsed_ms: u64, diff: str }
+    ToolApproval { tool: str, path: str, command: str, diff: str, added: u64, removed: u64 }
     FilePreview { path: str, content: str, diff: str, added: u64, removed: u64, new_file: bool }
     ModelsLoaded { rows: Vec<ModelRow> }
     ModelsError { detail: str }
@@ -69,6 +73,8 @@ pub struct DisplayLine {
     pub body: str
     pub kind: str
     pub spans: Vec<StyledSpan>
+    pub bg_w: u64 = 0
+    pub gutter: str = ""
 }
 
 pub struct TuiState {
@@ -79,6 +85,7 @@ pub struct TuiState {
     pub pending: str
     pub busy: bool
     pub status: str
+    pub mode: AgentMode
     pub policy: ToolPolicy
     pub scroll: u64
     pub spin: u64
@@ -102,23 +109,31 @@ pub struct TuiState {
     pub panel_mode: u8
     pub panel_scroll: u64
     pub approval_active: bool
+    pub approval_tool: str
     pub approval_path: str
+    pub approval_command: str
     pub approval_diff: str
     pub approval_added: u64
     pub approval_removed: u64
-    pub approval_auto: bool
+    pub approval_scroll: u64
+    pub slash_idx: u64
+    pub toast: str
+    pub toast_spin: u64
+    pub clip_request: Option<str>
+    pub mono: bool
 }
 
-pub fn initial_state(move model: str, cwd: str = "") -> TuiState {
+pub fn initial_state(move model: str, cwd: str = "", mode: AgentMode = .Build) -> TuiState {
     TuiState {
         model
         cwd: cwd.clone()
         transcript: []
-        input: tui.TextInputState.single_line()
+        input: tui.TextInputState.multiline()
         pending: ""
         busy: false
         status: "ready"
-        policy: ToolPolicy { write: false, shell: false }
+        mode
+        policy: mode_policy(mode)
         scroll: 0u64
         spin: 0u64
         turn_spin: 0u64
@@ -141,11 +156,18 @@ pub fn initial_state(move model: str, cwd: str = "") -> TuiState {
         panel_mode: 0u8
         panel_scroll: 0u64
         approval_active: false
+        approval_tool: ""
         approval_path: ""
+        approval_command: ""
         approval_diff: ""
         approval_added: 0u64
         approval_removed: 0u64
-        approval_auto: false
+        approval_scroll: 0u64
+        slash_idx: 0u64
+        toast: ""
+        toast_spin: 0u64
+        clip_request: .None
+        mono: false
     }
 }
 
@@ -158,16 +180,44 @@ priv fn flush_pending(mut s: TuiState) {
     }
 }
 
+priv fn push_note(mut s: TuiState, text: str) {
+    s.transcript.push(TranscriptEntry { role: "system", text: text.clone() })
+    s.scroll = 0u64
+}
+
+priv fn set_toast(mut s: TuiState, text: str) {
+    s.toast = text.clone()
+    s.toast_spin = s.spin
+}
+
+priv fn cycle_mode(mut s: TuiState) {
+    s.mode = mode_cycle(s.mode)
+    s.policy = mode_policy(s.mode)
+    set_toast(mut s, "modo: ${mode_name(s.mode)}")
+}
+
 pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
     match move msg {
         .Redraw => tui.Action.Redraw
         .Tick => {
             s.spin += 1u64
-            if s.busy || (s.screen == .Models && !s.models_loaded) || (s.screen == .Home && (s.spin % 4u64) == 0u64) {
-                tui.Action.Redraw
-            } else {
-                tui.Action.None
+            if s.toast.len() > 0u64 && s.spin >= s.toast_spin + 25u64 {
+                s.toast = ""
+                return tui.Action.Redraw
             }
+            if s.toast.len() > 0u64 {
+                return tui.Action.Redraw
+            }
+            if s.busy {
+                return if (s.spin % 2u64) == 0u64 { tui.Action.Redraw } else { tui.Action.None }
+            }
+            if s.screen == .Models && !s.models_loaded {
+                return tui.Action.Redraw
+            }
+            if s.screen == .Home && (s.spin % 6u64) == 0u64 {
+                return tui.Action.Redraw
+            }
+            tui.Action.None
         }
         .Delta { text } => {
             s.pending.push(text)
@@ -178,19 +228,24 @@ pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
         .ToolStarted { name, arguments } => {
             flush_pending(mut s)
             s.tool_running = true
-            s.transcript.push(TranscriptEntry { role: "tool", text: format_tool_call(name, arguments) })
+            s.transcript.push(TranscriptEntry { role: "tool", text: format_tool_call(name, arguments), tool: name })
             s.scroll = 0u64
             tui.Action.Redraw
         }
-        .ToolApproval { path, diff, added, removed } => {
+        .ToolApproval { tool, path, command, diff, added, removed } => {
             s.approval_active = true
+            s.approval_tool = tool.clone()
             s.approval_path = path
+            s.approval_command = command
             s.approval_diff = diff
             s.approval_added = added
             s.approval_removed = removed
-            s.panel_open = true
-            s.panel_mode = 0u8
-            s.panel_scroll = 0u64
+            s.approval_scroll = 0u64
+            if tool == "write_file" {
+                s.panel_open = true
+                s.panel_mode = 0u8
+                s.panel_scroll = 0u64
+            }
             tui.Action.Redraw
         }
         .FilePreview { path, content, diff, added, removed, new_file } => {
@@ -221,13 +276,19 @@ pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
             s.panel_scroll = 0u64
             tui.Action.Redraw
         }
-        .ToolFinished { detail } => {
+        .ToolFinished { detail, elapsed_ms, diff } => {
             s.tool_running = false
             let n = s.transcript.len()
             if n > 0u64 && s.transcript[n - 1u64].role == "tool" {
                 let old = s.transcript[n - 1u64].text.clone()
                 if detail.len() > 0u64 {
                     s.transcript[n - 1u64].text = "${old}\n${detail}"
+                }
+                if diff.len() > 0u64 {
+                    s.transcript[n - 1u64].diff = diff
+                }
+                if elapsed_ms > 0u64 {
+                    s.transcript[n - 1u64].ms = .Some(elapsed_ms)
                 }
             } else if detail.len() > 0u64 {
                 s.transcript.push(TranscriptEntry { role: "result", text: detail })
@@ -236,7 +297,12 @@ pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
             tui.Action.Redraw
         }
         .TurnDone { routed_via, served_model, elapsed_ms, tokens, .. } => {
+            let was_canceling: bool = s.status == "canceling"
+            let had_pending: bool = s.pending.len() > 0u64
             flush_pending(mut s)
+            if was_canceling && !had_pending {
+                push_note(mut s, "turno cancelado")
+            }
             s.busy = false
             s.tool_running = false
             s.last_ms = .Some(elapsed_ms)
@@ -278,11 +344,30 @@ pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
 pub fn submit_text(mut s: TuiState, job_sink: std.sync.Sink<Job>, text: str) -> tui.Action {
     let trimmed = text.trim()
     if trimmed.len() == 0 { return tui.Action.Redraw }
-    if trimmed == "/quit" { return tui.Action.Quit }
+    if trimmed == "/quit" || trimmed == "/exit" { return tui.Action.Quit }
     if trimmed == "/help" {
-        let note = "comandos\n/help  ver esta ayuda\n/model [id]  fijar modelo o abrir picker\n/clear  limpiar conversación\n/write  alternar write_file\n/shell  alternar run_command\n/quit  salir\n↑/↓  historial   PgUp/PgDn  scroll   ctrl+o  expandir tools   esc  menú"
+        let note = "comandos\n/help  ver esta ayuda\n/mode [plan|build|auto|yolo]  cambiar modo\n/model [id]  fijar modelo o abrir picker\n/clear  limpiar conversación\n/write  alternar write_file\n/shell  alternar run_command\n/quit  salir\n↑/↓  historial   PgUp/PgDn  scroll   ctrl+o  expandir tools   esc  menú"
         s.transcript.push(TranscriptEntry { role: "system", text: note })
         s.scroll = 0u64
+        return tui.Action.Redraw
+    }
+    let parts = trimmed.split(" ")
+    if parts.len() > 0 && parts[0] == "/mode" {
+        if parts.len() > 1 {
+            match parse_mode(parts[1]) {
+                .Some(m) => {
+                    s.mode = m
+                    s.policy = mode_policy(m)
+                    set_toast(mut s, "modo: ${mode_name(m)}")
+                    push_note(mut s, "modo: ${mode_name(m)}")
+                }
+                .None => {
+                    push_note(mut s, "modo desconocido: ${parts[1]}\nusá plan | build | auto | yolo")
+                }
+            }
+        } else {
+            push_note(mut s, "modo: ${mode_name(s.mode)}\ndisponibles: plan | build | auto | yolo")
+        }
         return tui.Action.Redraw
     }
     if trimmed == "/clear" {
@@ -294,18 +379,25 @@ pub fn submit_text(mut s: TuiState, job_sink: std.sync.Sink<Job>, text: str) -> 
         return tui.Action.Redraw
     }
     if trimmed == "/write" {
+        if s.mode == AgentMode.Plan {
+            push_note(mut s, "plan es solo lectura; usá /mode build o /mode yolo")
+            return tui.Action.Redraw
+        }
         s.policy.write = !s.policy.write
         let note = if s.policy.write { "write_file: ON" } else { "write_file: OFF" }
         s.transcript.push(TranscriptEntry { role: "system", text: note })
         return tui.Action.Redraw
     }
     if trimmed == "/shell" {
+        if s.mode == AgentMode.Plan {
+            push_note(mut s, "plan es solo lectura; usá /mode build o /mode yolo")
+            return tui.Action.Redraw
+        }
         s.policy.shell = !s.policy.shell
         let note = if s.policy.shell { "run_command: ON" } else { "run_command: OFF" }
         s.transcript.push(TranscriptEntry { role: "system", text: note })
         return tui.Action.Redraw
     }
-    let parts = trimmed.split(" ")
     if parts.len() > 0 && parts[0] == "/model" {
         if parts.len() > 1 {
             s.model = "${parts[1]}"
@@ -325,7 +417,7 @@ pub fn submit_text(mut s: TuiState, job_sink: std.sync.Sink<Job>, text: str) -> 
         return tui.Action.Redraw
     }
     let prompt = "${trimmed}"
-    let job = Job { kind: JobKind.Chat, model: s.model.clone(), prompt: prompt.clone(), policy: s.policy, approve_all: s.approval_auto }
+    let job = Job { kind: JobKind.Chat, model: s.model.clone(), prompt: prompt.clone(), policy: s.policy, mode: s.mode }
     match job_sink.send(move job) {
         .Ok(()) => {
             let hn = s.prompt_history.len()
@@ -349,13 +441,14 @@ pub fn submit_text(mut s: TuiState, job_sink: std.sync.Sink<Job>, text: str) -> 
 }
 
 priv const MENU_LEN: u64 = 6u64
+priv const SLASH_COMMANDS: [str; 7] = ["/help", "/mode", "/model", "/clear", "/write", "/shell", "/quit"]
 
 priv fn open_models(mut s: TuiState, job_sink: std.sync.Sink<Job>) {
     s.screen = Screen.Models
     s.model_cursor = 0u64
     s.models_error = ""
     if !s.models_loaded {
-        let job = Job { kind: JobKind.ListModels, model: "", prompt: "", policy: s.policy }
+        let job = Job { kind: JobKind.ListModels, model: "", prompt: "", policy: s.policy, mode: s.mode }
         match job_sink.send(move job) {
             .Ok(()) => {}
             .Err(_) => { s.models_error = "no se pudo pedir la lista de modelos" }
@@ -368,7 +461,7 @@ priv fn refresh_models(mut s: TuiState, job_sink: std.sync.Sink<Job>) {
     s.models.clear()
     s.model_cursor = 0u64
     s.models_error = ""
-    let job = Job { kind: JobKind.ListModels, model: "", prompt: "", policy: s.policy }
+    let job = Job { kind: JobKind.ListModels, model: "", prompt: "", policy: s.policy, mode: s.mode }
     match job_sink.send(move job) {
         .Ok(()) => {}
         .Err(_) => { s.models_error = "no se pudo pedir la lista de modelos" }
@@ -386,11 +479,19 @@ priv fn menu_activate(mut s: TuiState, job_sink: std.sync.Sink<Job>, idx: u64) -
             tui.Action.Redraw
         }
         2u64 => {
-            s.policy.write = !s.policy.write
+            if s.mode == AgentMode.Plan {
+                push_note(mut s, "plan es solo lectura; usá /mode build o /mode yolo")
+            } else {
+                s.policy.write = !s.policy.write
+            }
             tui.Action.Redraw
         }
         3u64 => {
-            s.policy.shell = !s.policy.shell
+            if s.mode == AgentMode.Plan {
+                push_note(mut s, "plan es solo lectura; usá /mode build o /mode yolo")
+            } else {
+                s.policy.shell = !s.policy.shell
+            }
             tui.Action.Redraw
         }
         4u64 => {
@@ -417,11 +518,19 @@ priv fn handle_home_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync
     }
     if tui.matches_chord(tui.chord(' ', 0), ev) {
         if s.menu_cursor == 2u64 {
-            s.policy.write = !s.policy.write
+            if s.mode == AgentMode.Plan {
+                push_note(mut s, "plan es solo lectura; usá /mode build o /mode yolo")
+            } else {
+                s.policy.write = !s.policy.write
+            }
             return tui.Action.Redraw
         }
         if s.menu_cursor == 3u64 {
-            s.policy.shell = !s.policy.shell
+            if s.mode == AgentMode.Plan {
+                push_note(mut s, "plan es solo lectura; usá /mode build o /mode yolo")
+            } else {
+                s.policy.shell = !s.policy.shell
+            }
             return tui.Action.Redraw
         }
         return tui.Action.None
@@ -514,22 +623,179 @@ priv fn recall_history(mut s: TuiState, older: bool) -> bool {
     }
 }
 
+pub fn input_height(s: TuiState) -> u64 {
+    let n = s.input.line_count()
+    if n < 1u64 { 1u64 } else if n > 4u64 { 4u64 } else { n }
+}
+
+pub fn slash_query(s: TuiState) -> Option<str> {
+    let t = s.input.text().clone()
+    if t.len() == 0u64 || !t.starts_with("/") || t.contains(" ") {
+        return .None
+    }
+    .Some(std.text.ascii_lower_str(t))
+}
+
+pub fn slash_suggestions(query: str) -> Vec<str> {
+    let q = query.trim()
+    let out: Vec<str> = []
+    for cmd in SLASH_COMMANDS {
+        if cmd.starts_with(q) {
+            out.push(cmd.clone())
+        }
+    }
+    out
+}
+
+priv fn current_slash(s: TuiState) -> Vec<str> {
+    match slash_query(s) {
+        .Some(q) => slash_suggestions(q)
+        .None => []
+    }
+}
+
+priv fn apply_slash_suggestion(mut s: TuiState) {
+    let sugg = current_slash(s)
+    if sugg.len() == 0u64 {
+        return
+    }
+    let idx: u64 = if s.slash_idx < sugg.len() { s.slash_idx } else { 0u64 }
+    let cmd = sugg[idx].clone()
+    if cmd == "/mode" || cmd == "/model" {
+        s.input.set_text("${cmd} ")
+    } else {
+        s.input.set_text(cmd)
+    }
+    s.slash_idx = 0u64
+}
+
+pub fn last_code_block(s: TuiState) -> Option<str> {
+    let n = s.transcript.len()
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        let e = s.transcript[i]
+        if e.role == "assistant" {
+            let lines = e.text.split("\n")
+            let in_code = false
+            let buf = ""
+            let last: Option<str> = .None
+            for raw in lines {
+                let t = raw.trim()
+                if t.starts_with("```") {
+                    if in_code {
+                        if buf.len() > 0u64 {
+                            last = .Some(buf.clone())
+                        }
+                        buf = ""
+                        in_code = false
+                    } else {
+                        in_code = true
+                        buf = ""
+                    }
+                    continue
+                }
+                if in_code {
+                    buf.push(raw)
+                    buf.push("\n")
+                }
+            }
+            match last {
+                .Some(code) => {
+                    if code.len() > 0u64 {
+                        return .Some(code)
+                    }
+                }
+                .None => {}
+            }
+        }
+    }
+    .None
+}
+
+priv fn flush_clipboard(mut s: TuiState) needs { std.sys.Stdio } {
+    let req = s.clip_request.clone()
+    match req {
+        .Some(code) => {
+            s.clip_request = .None
+            let seq = terminal.clip_seq(code)
+            if seq.len() > 0u64 {
+                let _ = std.sys.Stdio.write_out(seq) ?? ()
+            }
+        }
+        .None => {}
+    }
+}
+
 priv fn handle_chat_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink<Job>) -> tui.Action {
     match ev {
         terminal.Event.Key { code, mods, kind, .. } => {
+            let sugg = current_slash(s)
+            if sugg.len() > 0u64 && kind == terminal.KEY_PRESS {
+                if code == terminal.KEY_UP && mods == 0 {
+                    s.slash_idx = if s.slash_idx > 0u64 { s.slash_idx - 1u64 } else { sugg.len() - 1u64 }
+                    return tui.Action.Redraw
+                }
+                if code == terminal.KEY_DOWN && mods == 0 {
+                    s.slash_idx = (s.slash_idx + 1u64) % sugg.len()
+                    return tui.Action.Redraw
+                }
+                if code == terminal.KEY_TAB && mods == 0 {
+                    apply_slash_suggestion(mut s)
+                    return tui.Action.Redraw
+                }
+                if code == terminal.KEY_ENTER && mods == 0 {
+                    let cur = std.text.ascii_lower_str(s.input.text().clone().trim())
+                    let picked = if s.slash_idx < sugg.len() { sugg[s.slash_idx].clone() } else { "" }
+                    if picked.len() > 0u64 && picked == cur {
+                        let text = s.input.text().clone()
+                        s.input.clear()
+                        s.slash_idx = 0u64
+                        s.history_pos = .None
+                        s.history_draft = ""
+                        return submit_text(mut s, job_sink, text)
+                    }
+                    apply_slash_suggestion(mut s)
+                    return tui.Action.Redraw
+                }
+                if code == terminal.KEY_ESCAPE && mods == 0 {
+                    s.input.clear()
+                    s.slash_idx = 0u64
+                    return tui.Action.Redraw
+                }
+            }
             let action = s.input.handle_key(tui.KeyEvent { code, mods, kind })
             match action {
-                .Changed => tui.Action.Redraw
+                .Changed => {
+                    let n = current_slash(s).len()
+                    s.slash_idx = if n == 0u64 { 0u64 } else if s.slash_idx >= n { 0u64 } else { s.slash_idx }
+                    tui.Action.Redraw
+                }
                 .Submit => {
                     let text = s.input.text().clone()
                     s.input.clear()
+                    s.slash_idx = 0u64
                     s.history_pos = .None
                     s.history_draft = ""
-                    submit_text(mut s, job_sink, text)
+                    return submit_text(mut s, job_sink, text)
                 }
                 .Cancel => {
+                    if s.busy {
+                        if s.status != "canceling" {
+                            let job = Job { kind: JobKind.Cancel, model: "", prompt: "", policy: s.policy, mode: s.mode }
+                            match job_sink.send(move job) {
+                                .Ok(()) => {
+                                    s.status = "canceling"
+                                    set_toast(mut s, "cancelando…")
+                                }
+                                .Err(_) => {}
+                            }
+                        }
+                        return tui.Action.Redraw
+                    }
                     s.history_pos = .None
                     s.history_draft = ""
+                    s.slash_idx = 0u64
                     if s.input.is_empty() {
                         s.screen = Screen.Home
                     } else {
@@ -570,14 +836,14 @@ priv fn handle_chat_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync
     }
 }
 
-priv fn send_decision(job_sink: std.sync.Sink<Job>, policy: ToolPolicy, decision: u8, approve_all: bool) {
+priv fn send_decision(job_sink: std.sync.Sink<Job>, policy: ToolPolicy, decision: u8) {
     let job = Job {
         kind: JobKind.ToolDecision
         model: ""
         prompt: ""
         policy
+        mode: AgentMode.Build
         decision
-        approve_all
     }
     match job_sink.send(move job) {
         .Ok(()) => {}
@@ -594,23 +860,42 @@ pub fn handle_event(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink
         return tui.Action.Quit
     }
     if s.approval_active {
+        if tui.matches_chord(tui.chord(terminal.KEY_PAGE_DOWN, 0), ev) || tui.matches_chord(tui.chord('d', terminal.MOD_CTRL), ev) {
+            s.approval_scroll += 8u64
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
+            s.approval_scroll += 1u64
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_PAGE_UP, 0), ev) || tui.matches_chord(tui.chord('u', terminal.MOD_CTRL), ev) {
+            s.approval_scroll = if s.approval_scroll > 8u64 { s.approval_scroll - 8u64 } else { 0u64 }
+            return tui.Action.Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
+            s.approval_scroll = if s.approval_scroll > 1u64 { s.approval_scroll - 1u64 } else { 0u64 }
+            return tui.Action.Redraw
+        }
         if chord_any(ev, 'y') {
             s.approval_active = false
-            send_decision(job_sink, s.policy, 1u8, false)
+            send_decision(job_sink, s.policy, 1u8)
             return tui.Action.Redraw
         }
         if chord_any(ev, 'a') {
             s.approval_active = false
-            s.approval_auto = true
-            send_decision(job_sink, s.policy, 3u8, true)
+            send_decision(job_sink, s.policy, 3u8)
             return tui.Action.Redraw
         }
         if chord_any(ev, 'n') || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
             s.approval_active = false
-            send_decision(job_sink, s.policy, 2u8, false)
+            send_decision(job_sink, s.policy, 2u8)
             return tui.Action.Redraw
         }
         return tui.Action.None
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_SHIFT), ev) {
+        cycle_mode(mut s)
+        return tui.Action.Redraw
     }
     if tui.matches_chord(tui.chord('o', terminal.MOD_CTRL), ev) {
         s.expand_tools = !s.expand_tools
@@ -626,7 +911,29 @@ pub fn handle_event(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink
             s.panel_scroll = 0u64
             return tui.Action.Redraw
         }
+        if tui.matches_chord(tui.chord('y', terminal.MOD_CTRL), ev) {
+            match last_code_block(s) {
+                .Some(code) => {
+                    s.clip_request = .Some(code)
+                    set_toast(mut s, "copiado ✓")
+                }
+                .None => {
+                    set_toast(mut s, "sin bloques de código")
+                }
+            }
+            return tui.Action.Redraw
+        }
         if s.panel_open && s.files.len() > 0u64 && s.input.is_empty() {
+            if tui.matches_chord(tui.chord('n', terminal.MOD_CTRL), ev) && s.files.len() > 1u64 {
+                s.file_idx = (s.file_idx + 1u64) % s.files.len()
+                s.panel_scroll = 0u64
+                return tui.Action.Redraw
+            }
+            if tui.matches_chord(tui.chord('p', terminal.MOD_CTRL), ev) && s.files.len() > 1u64 {
+                s.file_idx = if s.file_idx > 0u64 { s.file_idx - 1u64 } else { s.files.len() - 1u64 }
+                s.panel_scroll = 0u64
+                return tui.Action.Redraw
+            }
             if tui.matches_chord(tui.chord('u', terminal.MOD_CTRL), ev) {
                 s.panel_scroll += 8u64
                 return tui.Action.Redraw
@@ -711,6 +1018,49 @@ priv fn rose() -> Rose {
         border: ui.tokens.PackedColor.hex(0x27272au32)
         border_focus: ui.tokens.PackedColor.hex(0x52525bu32)
     }
+}
+
+priv fn rose_mono() -> Rose {
+    Rose {
+        base: ui.tokens.PackedColor.hex(0x09090bu32)
+        surface: ui.tokens.PackedColor.hex(0x111113u32)
+        select_bg: ui.tokens.PackedColor.hex(0x18181bu32)
+        code_bg: ui.tokens.PackedColor.hex(0x1c1c1fu32)
+        overlay: ui.tokens.PackedColor.hex(0x71717au32)
+        text: ui.tokens.PackedColor.hex(0xfafafau32)
+        subtext: ui.tokens.PackedColor.hex(0xa1a1aau32)
+        lavender: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        accent_dim: ui.tokens.PackedColor.hex(0x27272au32)
+        teal: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        peach: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        code_fg: ui.tokens.PackedColor.hex(0xe4e4e7u32)
+        red: ui.tokens.PackedColor.hex(0xfafafau32)
+        blue: ui.tokens.PackedColor.hex(0x52525bu32)
+        mauve: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        yellow: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        link: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        blood: ui.tokens.PackedColor.hex(0xd4d4d8u32)
+        border: ui.tokens.PackedColor.hex(0x27272au32)
+        border_focus: ui.tokens.PackedColor.hex(0x52525bu32)
+    }
+}
+
+pub fn rose_for(mono: bool) -> Rose {
+    if mono { rose_mono() } else { rose() }
+}
+
+pub fn theme_mono_env() -> bool needs { std.sys.Env } {
+    let theme = (std.sys.Env.var("FLM_THEME") ?? "").trim()
+    let tl = std.text.ascii_lower_str(theme)
+    if tl.len() > 0u64 {
+        return tl == "mono"
+    }
+    let intro = std.text.ascii_lower_str((std.sys.Env.var("FLM_INTRO_THEME") ?? "").trim())
+    if intro == "mono" {
+        return true
+    }
+    let nc = (std.sys.Env.var("NO_COLOR") ?? "").trim()
+    nc.len() > 0u64 && nc != "0"
 }
 
 priv const SPIN_VERBS: [str; 6] = [
@@ -879,10 +1229,10 @@ priv fn prefix_style(kind: str, c: Rose) -> tui.Style {
 
 priv fn body_style(kind: str, c: Rose) -> tui.Style {
     match kind {
-        "you" => tui.Style { foreground: c.text, bold: true }
+        "you" => tui.Style { foreground: c.text }
         "you_pad" => tui.Style { foreground: c.text }
-        "assistant" => tui.Style { foreground: c.text, bold: true }
-        "pending" => tui.Style { foreground: c.lavender, bold: true }
+        "assistant" => tui.Style { foreground: c.text }
+        "pending" => tui.Style { foreground: c.text }
         "tool" => tui.Style { foreground: c.text }
         "tool_body" => tui.Style { foreground: c.text }
         "result" => tui.Style { foreground: c.subtext }
@@ -892,23 +1242,29 @@ priv fn body_style(kind: str, c: Rose) -> tui.Style {
         "system" => tui.Style { foreground: c.overlay }
         "meta" => tui.Style { foreground: c.overlay }
         "table" => tui.Style { foreground: c.text }
-        _ => tui.Style { foreground: c.text, bold: true }
+        _ => tui.Style { foreground: c.text }
     }
 }
 
 priv fn span_style(kind: str, c: Rose) -> tui.Style {
     match kind {
-        "text" => tui.Style { foreground: c.text, bold: true }
-        "assistant" => tui.Style { foreground: c.text, bold: true }
-        "you" => tui.Style { foreground: c.text, bold: true }
-        "pending" => tui.Style { foreground: c.text, bold: true }
+        "text" => tui.Style { foreground: c.text }
+        "assistant" => tui.Style { foreground: c.text }
+        "you" => tui.Style { foreground: c.text }
+        "pending" => tui.Style { foreground: c.text }
         "bold" => tui.Style { foreground: c.lavender, bold: true }
         "em" => tui.Style { foreground: c.peach, italic: true, bold: true }
         "strike" => tui.Style { foreground: c.overlay, strike: true }
-        "link" => tui.Style { foreground: c.link, bold: true, underline: true }
+        "link" => tui.Style { foreground: c.link, underline: true }
         "link_url" => tui.Style { foreground: c.overlay }
         "code" => tui.Style { foreground: c.code_fg, background: c.code_bg, bold: true }
         "code_block" => tui.Style { foreground: c.peach }
+        "code_wrap" => tui.Style { foreground: c.overlay, italic: true }
+        "code_str" => tui.Style { foreground: c.link }
+        "code_kw" => tui.Style { foreground: c.lavender, bold: true }
+        "code_num" => tui.Style { foreground: c.peach }
+        "code_comment" => tui.Style { foreground: c.overlay, italic: true }
+        "code_punct" => tui.Style { foreground: c.subtext }
         "code_border" => tui.Style { foreground: c.border_focus, bold: true }
         "code_lang" => tui.Style { foreground: c.text, background: c.accent_dim, bold: true }
         "diff_add" => tui.Style { foreground: c.teal, bold: true }
@@ -917,7 +1273,7 @@ priv fn span_style(kind: str, c: Rose) -> tui.Style {
         "diff_header" => tui.Style { foreground: c.subtext, bold: true }
         "diff_note" => tui.Style { foreground: c.overlay, italic: true }
         "heading_accent" => tui.Style { foreground: c.text, background: c.accent_dim, bold: true }
-        "heading" => tui.Style { foreground: c.yellow, bold: true }
+        "heading" => tui.Style { foreground: c.text, bold: true }
         "heading_sub" => tui.Style { foreground: c.peach, bold: true }
         "heading_mark" => tui.Style { foreground: c.lavender, bold: true }
         "heading_rule" => tui.Style { foreground: c.accent_dim, bold: true }
@@ -928,8 +1284,8 @@ priv fn span_style(kind: str, c: Rose) -> tui.Style {
         "table_rule" => tui.Style { foreground: c.border_focus }
         "diff_context" => tui.Style { foreground: c.subtext }
         "line_no" => tui.Style { foreground: c.overlay }
-        "table_head" => tui.Style { foreground: c.yellow, bold: true }
-        "table_cell" => tui.Style { foreground: c.text, bold: true }
+        "table_head" => tui.Style { foreground: c.text, bold: true }
+        "table_cell" => tui.Style { foreground: c.text }
         "table_pad" => tui.Style { foreground: c.text }
         "card_border" => tui.Style { foreground: c.border_focus }
         "card_border_run" => tui.Style { foreground: c.lavender, bold: true }
@@ -1633,6 +1989,9 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64, line_w: u64) 
     let src = text.split("\n")
     let in_code = false
     let lang = ""
+    let code_show_nums = false
+    let code_line_no = 0u64
+    let code_digits = 1u64
     let i: u64 = 0u64
     while i < src.len() {
         let raw = src[i].clone()
@@ -1641,17 +2000,42 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64, line_w: u64) 
             if t.starts_with("```") {
                 emit_code_bottom(mut w, line_w)
                 in_code = false
+                code_show_nums = false
+                code_line_no = 0u64
                 lang = ""
                 i += 1u64
                 continue
             }
-            let dk = if lang == "diff" || lang == "patch" { diff_kind(raw) } else { "code_block" }
-            let spans: Vec<StyledSpan> = [StyledSpan { text: raw.clone(), kind: dk }]
-            let wrapped = wrap_spans(spans, w.body_cols)
-            for seg in wrapped {
-                let body = spans_body(seg.view_of())
-                w.emit("  │ ", body, "code", seg, false)
+            let gutter_w: u64 = if code_show_nums { code_digits + 3u64 } else { 0u64 }
+            let avail: u64 = if w.body_cols > gutter_w + 4u64 { w.body_cols - gutter_w - 2u64 } else { 2u64 }
+            let base_spans: Vec<StyledSpan> = if lang == "diff" || lang == "patch" {
+                [StyledSpan { text: raw.clone(), kind: diff_kind(raw) }]
+            } else {
+                highlight_code_line(raw, lang)
             }
+            let wrapped = wrap_spans(base_spans, avail)
+            let first_line: bool = true
+            for seg in wrapped {
+                let line_spans: Vec<StyledSpan> = []
+                if code_show_nums {
+                    if first_line {
+                        line_spans.push(StyledSpan { text: line_num_text(code_line_no + 1u64, code_digits), kind: "line_no" })
+                    } else {
+                        line_spans.push(StyledSpan { text: spaces(code_digits + 1u64), kind: "line_no" })
+                    }
+                    line_spans.push(StyledSpan { text: "│ ", kind: "code_border" })
+                }
+                if !first_line {
+                    line_spans.push(StyledSpan { text: "↳ ", kind: "code_wrap" })
+                }
+                for k in 0..seg.len() {
+                    line_spans.push(StyledSpan { text: seg[k].text.clone(), kind: seg[k].kind.clone() })
+                }
+                let body = spans_body(line_spans.view_of())
+                w.emit("  │ ", body, "code", line_spans, false)
+                first_line = false
+            }
+            code_line_no += 1u64
             i += 1u64
             continue
         }
@@ -1659,6 +2043,15 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64, line_w: u64) 
             let info = if t.len() > 3u64 { t[3u64..t.len()].trim().clone() } else { "" }
             let parts = info.split(" ")
             lang = if parts.len() > 0u64 && parts[0].len() > 0u64 { parts[0].clone() } else { "" }
+            let j: u64 = i + 1u64
+            let cnt: u64 = 0u64
+            while j < src.len() && !src[j].trim().starts_with("```") {
+                cnt += 1u64
+                j += 1u64
+            }
+            code_show_nums = cnt >= 4u64 && lang != "diff" && lang != "patch"
+            code_digits = u64_digits(cnt)
+            code_line_no = 0u64
             in_code = true
             emit_code_top(mut w, lang, line_w)
             i += 1u64
@@ -1768,18 +2161,40 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64, line_w: u64) 
     w.lines
 }
 
-priv fn card_top_spans(title: str, running: bool, spinner: str, line_w: u64) -> Vec<StyledSpan> {
-    let badge = if running { "${spinner} running" } else { "✓ done" }
+priv fn tool_icon(tool: str) -> str {
+    if tool == "write_file" {
+        "✎"
+    } else if tool == "read_file" {
+        "◫"
+    } else if tool == "list_dir" {
+        "▤"
+    } else if tool == "run_command" {
+        "❯"
+    } else {
+        "●"
+    }
+}
+
+priv fn card_top_spans(title: str, icon: str, running: bool, spinner: str, ms: Option<u64>, line_w: u64) -> Vec<StyledSpan> {
+    let badge: str = if running {
+        "${spinner} running"
+    } else {
+        match ms {
+            .Some(m) => "✓ ${fmt_duration(m)}",
+            .None => "✓ done"
+        }
+    }
     let status_kind = if running { "status_run" } else { "status_done" }
     let edge_kind = if running { "card_border_run" } else { "card_border" }
     let badge_text = " ${badge} "
-    let fixed: u64 = 5u64 + 1u64 + 1u64 + sw(badge_text)
+    let icon_txt = "${icon} "
+    let fixed: u64 = 5u64 + sw(icon_txt) + sw(badge_text)
     let fitted = if line_w > fixed { fit_str(title, line_w - fixed) } else { "" }
-    let used: u64 = 5u64 + sw(fitted) + 1u64 + sw(badge_text)
+    let used: u64 = 3u64 + sw(icon_txt) + sw(fitted) + 1u64 + sw(badge_text)
     let fill: u64 = if line_w > used { line_w - used } else { 1u64 }
     [
         StyledSpan { text: "╭─ ", kind: edge_kind.clone() }
-        StyledSpan { text: "● ", kind: "tool_icon" }
+        StyledSpan { text: icon_txt, kind: "tool_icon" }
         StyledSpan { text: fitted, kind: "tool_name" }
         StyledSpan { text: " ", kind: edge_kind.clone() }
         StyledSpan { text: repeat_text("─", fill), kind: edge_kind.clone() }
@@ -1787,20 +2202,40 @@ priv fn card_top_spans(title: str, running: bool, spinner: str, line_w: u64) -> 
     ]
 }
 
-priv fn build_tool_card(text: str, running: bool, spin: u64, expand: bool, body_cols: u64, line_w: u64) -> Vec<DisplayLine> {
+priv fn build_tool_card(text: str, tool: str, running: bool, spin: u64, expand: bool, ms: Option<u64>, diff: str, body_cols: u64, line_w: u64) -> Vec<DisplayLine> {
     let out: Vec<DisplayLine> = []
     let parts = text.split("\n")
     let header = if parts.len() > 0u64 { parts[0].clone() } else { "" }
     let spinner = tui.kit.spinner_glyph(spin)
-    let top_spans = card_top_spans(header, running, spinner, line_w)
+    let top_spans = card_top_spans(header, tool_icon(tool), running, spinner, ms, line_w)
     let top_body = spans_body(top_spans.view_of())
     out.push(DisplayLine { prefix: "", body: top_body, kind: "card_edge", spans: top_spans })
     let content_w: u64 = if body_cols > 2u64 { body_cols - 2u64 } else { 2u64 }
+    if diff.len() > 0u64 {
+        let dl = text_lines(diff)
+        let dcap: u64 = if expand { 400u64 } else { 6u64 }
+        let shown_d: u64 = if dl.len() < dcap { dl.len() } else { dcap }
+        for i in 0..shown_d {
+            let raw_line = dl[i].clone()
+            let arrow = if i == 0u64 { "  ⎿ " } else { "    " }
+            let spans: Vec<StyledSpan> = [
+                StyledSpan { text: "${arrow}", kind: "result_arrow" }
+                StyledSpan { text: raw_line.clone(), kind: diff_kind(raw_line) }
+            ]
+            out.push(DisplayLine { prefix: "│ ", body: "${arrow}${raw_line}", kind: "tool_body", spans })
+        }
+        if dl.len() > shown_d {
+            let extra: u64 = dl.len() - shown_d
+            let hint = if expand { "  … +${extra} líneas truncadas" } else { "  … +${extra} líneas  ·  ctrl+o to expand" }
+            let spans: Vec<StyledSpan> = [StyledSpan { text: hint.clone(), kind: "hint" }]
+            out.push(DisplayLine { prefix: "│ ", body: hint, kind: "tool_body", spans })
+        }
+    }
     if expand {
         let total: u64 = if parts.len() > 1u64 { parts.len() - 1u64 } else { 0u64 }
         let cap: u64 = if total < 400u64 { total } else { 400u64 }
         let j: u64 = 0u64
-        let first_arrow: bool = true
+        let first_arrow: bool = diff.len() == 0u64
         while j < cap {
             let raw_line = parts[j + 1u64].clone()
             let wrapped = wrap_line(raw_line, content_w)
@@ -1835,7 +2270,7 @@ priv fn build_tool_card(text: str, running: bool, spin: u64, expand: bool, body_
             let wrapped = wrap_line(first_out, content_w)
             let fi: u64 = 0u64
             for wstr in wrapped {
-                let arrow = if fi == 0u64 { "  ⎿ " } else { "    " }
+                let arrow = if fi == 0u64 && diff.len() == 0u64 { "  ⎿ " } else { "    " }
                 let spans: Vec<StyledSpan> = [
                     StyledSpan { text: "${arrow}", kind: "result_arrow" }
                     StyledSpan { text: wstr.clone(), kind: "result" }
@@ -1845,13 +2280,87 @@ priv fn build_tool_card(text: str, running: bool, spin: u64, expand: bool, body_
             }
         }
         let output_lines: u64 = if parts.len() > 1u64 { parts.len() - 1u64 } else { 0u64 }
-        if output_lines > 1u64 {
+        if output_lines > 1u64 && diff.len() == 0u64 {
             let extra: u64 = output_lines - 1u64
             let hint = "  … +${extra} lines  ·  ctrl+o to expand"
             let spans: Vec<StyledSpan> = [StyledSpan { text: hint.clone(), kind: "hint" }]
             out.push(DisplayLine { prefix: "│ ", body: hint, kind: "tool_body", spans })
         }
     }
+    let bfill: u64 = if line_w > 2u64 { line_w - 1u64 } else { 1u64 }
+    let bottom_spans: Vec<StyledSpan> = [
+        StyledSpan { text: "╰", kind: "card_border" }
+        StyledSpan { text: repeat_text("─", bfill), kind: "card_border" }
+    ]
+    let bottom_body = spans_body(bottom_spans.view_of())
+    out.push(DisplayLine { prefix: "", body: bottom_body, kind: "card_edge", spans: bottom_spans })
+    out
+}
+
+priv fn tool_group_summary(s: TuiState, start: u64, end: u64) -> (str, str) {
+    let reads: u64 = 0u64
+    let writes: u64 = 0u64
+    let shells: u64 = 0u64
+    for i in start..end {
+        let e = s.transcript[i]
+        if e.tool == "write_file" {
+            writes += 1u64
+        } else if e.tool == "run_command" {
+            shells += 1u64
+        } else {
+            reads += 1u64
+        }
+    }
+    let parts: Vec<str> = []
+    if reads > 0u64 {
+        parts.push(if reads == 1u64 { "1 read" } else { "${reads} reads" })
+    }
+    if writes > 0u64 {
+        parts.push(if writes == 1u64 { "1 write" } else { "${writes} writes" })
+    }
+    if shells > 0u64 {
+        parts.push(if shells == 1u64 { "1 shell" } else { "${shells} shells" })
+    }
+    let icon_tool: str = s.transcript[start].tool.clone()
+    (std.text.join(parts, " · "), tool_icon(icon_tool))
+}
+
+priv fn build_tool_group(s: TuiState, start: u64, end: u64, running: bool, spin: u64, body_cols: u64, line_w: u64) -> Vec<DisplayLine> {
+    let out: Vec<DisplayLine> = []
+    let (summary, icon) = tool_group_summary(s, start, end)
+    let spinner = tui.kit.spinner_glyph(spin)
+    let top_spans = card_top_spans(summary, icon, running, spinner, .None, line_w)
+    let top_body = spans_body(top_spans.view_of())
+    out.push(DisplayLine { prefix: "", body: top_body, kind: "card_edge", spans: top_spans })
+    let content_w: u64 = if body_cols > 2u64 { body_cols - 2u64 } else { 2u64 }
+    for i in start..end {
+        let e = s.transcript[i]
+        let parts = e.text.split("\n")
+        let label = if parts.len() > 0u64 { parts[0].clone() } else { e.text.clone() }
+        let is_running: bool = running && i + 1u64 == end
+        let status: str = if is_running {
+            tui.kit.spinner_glyph(spin)
+        } else {
+            "✓"
+        }
+        let ms_txt: str = match e.ms {
+            .Some(m) => " ${fmt_duration(m)}",
+            .None => ""
+        }
+        let fitted = fit_str(label, if content_w > 16u64 { content_w - 16u64 } else { content_w })
+        let spans: Vec<StyledSpan> = [
+            StyledSpan { text: "${tool_icon(e.tool)} ", kind: "tool_icon" }
+            StyledSpan { text: fitted.clone(), kind: "tool_name" }
+            StyledSpan { text: "  ", kind: "result" }
+            StyledSpan { text: status.clone(), kind: if is_running { "status_run" } else { "status_done" } }
+            StyledSpan { text: ms_txt.clone(), kind: "subtext" }
+        ]
+        let body = spans_body(spans.view_of())
+        out.push(DisplayLine { prefix: "│ ", body, kind: "tool_body", spans })
+    }
+    let hint = "  …  ctrl+o to expand"
+    let hspans: Vec<StyledSpan> = [StyledSpan { text: hint.clone(), kind: "hint" }]
+    out.push(DisplayLine { prefix: "│ ", body: hint, kind: "tool_body", spans: hspans })
     let bfill: u64 = if line_w > 2u64 { line_w - 1u64 } else { 1u64 }
     let bottom_spans: Vec<StyledSpan> = [
         StyledSpan { text: "╰", kind: "card_border" }
@@ -1895,32 +2404,86 @@ priv fn build_error_card(text: str, body_cols: u64, line_w: u64) -> Vec<DisplayL
     out
 }
 
+@derive(Copy)
+pub struct LayoutMetrics {
+    pub pad_x: u64
+    pub line_w: u64
+    pub body_cols: u64
+}
+
+pub fn layout_metrics(cols: u64) -> LayoutMetrics {
+    let pad_x: u64 = if cols < 60u64 { 1u64 } else { 2u64 }
+    layout_metrics_for(cols, pad_x)
+}
+
+priv fn layout_metrics_for(cols: u64, pad_x: u64) -> LayoutMetrics {
+    let chrome: u64 = 4u64 * pad_x + 2u64
+    let line_w: u64 = if cols > chrome + 4u64 { cols - chrome } else { 4u64 }
+    let body_cols: u64 = if line_w > 4u64 { line_w - 4u64 } else { 2u64 }
+    LayoutMetrics { pad_x, line_w, body_cols }
+}
+
 priv fn build_display_inner(s: TuiState, cols: u64, actual_cols: u64) -> Vec<DisplayLine> {
     let lines: Vec<DisplayLine> = []
-    let line_w: u64 = if cols > 10u64 { cols - 8u64 } else { 4u64 }
-    let body_cols: u64 = if line_w > 4u64 { line_w - 4u64 } else { 2u64 }
+    let pad_x: u64 = if actual_cols < 60u64 { 1u64 } else { 2u64 }
+    let lm = layout_metrics_for(cols, pad_x)
+    let line_w: u64 = lm.line_w
+    let body_cols: u64 = lm.body_cols
     let inner_w: u64 = if body_cols > 2u64 { body_cols + 2u64 } else { 4u64 }
     let idx: u64 = 0u64
-    for e in s.transcript {
+    let tlen: u64 = s.transcript.len()
+    while idx < tlen {
         if idx > 0u64 {
             let empty_spans: Vec<StyledSpan> = []
             lines.push(DisplayLine { prefix: "", body: "", kind: "spacer", spans: empty_spans })
         }
-        if e.role == "tool" {
-            let running: bool = s.tool_running && idx + 1u64 == s.transcript.len()
-            let card = build_tool_card(e.text, running, s.spin, s.expand_tools, body_cols, line_w)
+        let start_line: u64 = lines.len()
+        let role: str = s.transcript[idx].role.clone()
+        if role == "tool" && !s.expand_tools {
+            let j: u64 = idx + 1u64
+            while j < tlen && s.transcript[j].role == "tool" {
+                j += 1u64
+            }
+            if j - idx >= 2u64 {
+                let running: bool = s.tool_running && j == tlen
+                let card = build_tool_group(s, idx, j, running, s.spin, body_cols, line_w)
+                for l in move card {
+                    lines.push(move l)
+                }
+                for k in start_line..lines.len() {
+                    lines[k].gutter = "│"
+                }
+                idx = j
+                continue
+            }
+        }
+        if role == "tool" {
+            let running: bool = s.tool_running && idx + 1u64 == tlen
+            let card = build_tool_card(
+                s.transcript[idx].text.clone(),
+                s.transcript[idx].tool.clone(),
+                running,
+                s.spin,
+                s.expand_tools,
+                s.transcript[idx].ms,
+                s.transcript[idx].diff.clone(),
+                body_cols,
+                line_w,
+            )
             for l in move card {
                 lines.push(move l)
             }
-        } else if e.role == "assistant" {
-            let md_lines = render_markdown(e.text, MdStyle { kind: "assistant", first_prefix: "⏺ ", cont_prefix: "  " }, body_cols, line_w)
+        } else if role == "assistant" {
+            let e_text = s.transcript[idx].text.clone()
+            let e_meta = s.transcript[idx].meta.clone()
+            let md_lines = render_markdown(e_text, MdStyle { kind: "assistant", first_prefix: "⏺ ", cont_prefix: "  " }, body_cols, line_w)
             for l in move md_lines {
                 lines.push(move l)
             }
-            if e.meta.len() > 0u64 {
+            if e_meta.len() > 0u64 {
                 let spans: Vec<StyledSpan> = [
                     StyledSpan { text: "◷ ", kind: "meta_clock" }
-                    StyledSpan { text: e.meta.clone(), kind: "meta" }
+                    StyledSpan { text: e_meta.clone(), kind: "meta" }
                 ]
                 let wrapped = wrap_spans(spans, body_cols)
                 for seg in move wrapped {
@@ -1928,47 +2491,67 @@ priv fn build_display_inner(s: TuiState, cols: u64, actual_cols: u64) -> Vec<Dis
                     lines.push(DisplayLine { prefix: "  ", body, kind: "meta", spans: seg })
                 }
             }
-        } else if e.role == "you" {
+        } else if role == "you" {
+            let e_text = s.transcript[idx].text.clone()
+            let cap: u64 = if line_w * 80u64 / 100u64 > 12u64 { line_w * 80u64 / 100u64 } else { 12u64 }
+            let wrap_w: u64 = if cap > 4u64 && cap - 2u64 < inner_w { cap - 2u64 } else { inner_w }
+            let wrapped = wrap_line(e_text, wrap_w)
+            let maxw: u64 = 0u64
+            for wstr in wrapped {
+                let lw: u64 = sw(wstr) + 2u64
+                if lw > maxw {
+                    maxw = lw
+                }
+            }
+            let bw: u64 = if maxw > cap { cap } else { maxw }
+            let bg_total: u64 = if bw + 2u64 > line_w + 2u64 { line_w + 2u64 } else { bw + 2u64 }
             let empty_spans: Vec<StyledSpan> = []
-            lines.push(DisplayLine { prefix: "", body: "", kind: "you_pad", spans: empty_spans })
-            let wrapped = wrap_line(e.text, inner_w)
+            lines.push(DisplayLine { prefix: "", body: "", kind: "you_pad", spans: empty_spans, bg_w: bg_total })
             let i: u64 = 0u64
             for wstr in wrapped {
-                let p = if i == 0u64 { "❯ " } else { "  " }
+                let p = if i == 0u64 { "▌ " } else { "  " }
                 let spans: Vec<StyledSpan> = if wstr.len() > 0u64 {
                     [StyledSpan { text: wstr.clone(), kind: "you" }]
                 } else {
                     []
                 }
-                lines.push(DisplayLine { prefix: p, body: wstr.clone(), kind: "you", spans })
+                lines.push(DisplayLine { prefix: p, body: wstr.clone(), kind: "you", spans, bg_w: bg_total })
                 i += 1u64
             }
             let empty_bottom: Vec<StyledSpan> = []
-            lines.push(DisplayLine { prefix: "", body: "", kind: "you_pad", spans: empty_bottom })
-        } else if e.role == "error" {
-            let card = build_error_card(e.text, body_cols, line_w)
+            lines.push(DisplayLine { prefix: "", body: "", kind: "you_pad", spans: empty_bottom, bg_w: bg_total })
+        } else if role == "error" {
+            let e_text = s.transcript[idx].text.clone()
+            let card = build_error_card(e_text, body_cols, line_w)
             for l in move card {
                 lines.push(move l)
             }
         } else {
-            let prefix = role_prefix(e.role)
-            let wrapped = wrap_line(e.text, body_cols)
+            let e_text = s.transcript[idx].text.clone()
+            let prefix = role_prefix(role)
+            let wrapped = wrap_line(e_text, body_cols)
             let i: u64 = 0u64
             for wstr in wrapped {
                 let p = if i == 0u64 { prefix.clone() } else { "  " }
                 let spans: Vec<StyledSpan> = if wstr.len() > 0u64 {
-                    [StyledSpan { text: wstr.clone(), kind: e.role.clone() }]
+                    [StyledSpan { text: wstr.clone(), kind: role.clone() }]
                 } else {
                     []
                 }
-                lines.push(DisplayLine { prefix: p, body: wstr.clone(), kind: e.role.clone(), spans })
+                lines.push(DisplayLine { prefix: p, body: wstr.clone(), kind: role.clone(), spans })
                 i += 1u64
+            }
+        }
+        if role == "assistant" || role == "tool" || role == "error" {
+            for k in start_line..lines.len() {
+                lines[k].gutter = "│"
             }
         }
         idx += 1u64
     }
     let cursor_on: bool = s.busy && (s.spin % 8u64) < 6u64
     if s.pending.len() > 0u64 {
+        let start_line: u64 = lines.len()
         let pwidth: u64 = if body_cols > 2u64 { body_cols - 1u64 } else { 2u64 }
         let md_lines = render_markdown(s.pending, MdStyle { kind: "pending", first_prefix: "⏺ ", cont_prefix: "  " }, pwidth, line_w - 1u64)
         if md_lines.len() == 0u64 {
@@ -1983,10 +2566,13 @@ priv fn build_display_inner(s: TuiState, cols: u64, actual_cols: u64) -> Vec<Dis
             lines[last_idx].spans.push(StyledSpan { text: "▌", kind: "cursor" })
             lines[last_idx].body.push("▌")
         }
+        for k in start_line..lines.len() {
+            lines[k].gutter = "│"
+        }
     } else if s.busy {
         let prefix = "${tui.kit.spinner_glyph(s.spin)} "
         let empty_spans: Vec<StyledSpan> = []
-        lines.push(DisplayLine { prefix, body: "${spinner_verb(s.spin)}…", kind: "pending", spans: empty_spans })
+        lines.push(DisplayLine { prefix, body: "${spinner_verb(s.spin)}…", kind: "pending", spans: empty_spans, gutter: "│" })
     }
     if s.panel_open && s.files.len() > 0u64 && actual_cols < PANEL_MIN_COLS {
         let idx: u64 = if s.file_idx < s.files.len() { s.file_idx } else { s.files.len() - 1u64 }
@@ -1998,12 +2584,14 @@ priv fn build_display_inner(s: TuiState, cols: u64, actual_cols: u64) -> Vec<Dis
         let iw: u64 = body_cols + 2u64
         let mode_lbl = if s.panel_mode == 0u8 { "DIFF" } else { "FILE" }
         let toggle_lbl = if s.panel_mode == 0u8 { "ver archivo" } else { "ver diff" }
-        let path_max: u64 = if line_w > 28u64 { line_w - 24u64 } else { 6u64 }
+        let tab_lbl = tab_counter(idx, s.files.len())
+        let tab_w: u64 = sw(tab_lbl)
+        let path_max: u64 = if line_w > 28u64 + tab_w { line_w - 24u64 - tab_w } else { 6u64 }
         let pfit = fit_str(p.path, path_max)
         let stat_add = " +${p.added}"
         let stat_del = "−${p.removed}"
         let mode_pill = " ${mode_lbl} "
-        let used: u64 = sw("╭─ ✎ ") + sw(pfit) + 1u64 + sw(stat_add) + 1u64 + sw(stat_del) + 2u64 + sw(mode_pill)
+        let used: u64 = sw("╭─ ✎ ") + sw(pfit) + 1u64 + sw(stat_add) + 1u64 + sw(stat_del) + 2u64 + sw(mode_pill) + sw(tab_lbl)
         let fill: u64 = if line_w > used { line_w - used } else { 1u64 }
         let top_spans: Vec<StyledSpan> = [
             StyledSpan { text: "╭─ ", kind: "card_border" }
@@ -2016,6 +2604,7 @@ priv fn build_display_inner(s: TuiState, cols: u64, actual_cols: u64) -> Vec<Dis
             StyledSpan { text: stat_del, kind: "diff_del" }
             StyledSpan { text: "  ", kind: "diff_context" }
             StyledSpan { text: mode_pill, kind: "code_lang" }
+            StyledSpan { text: tab_lbl, kind: "subtext" }
         ]
         let top_body = spans_body(top_spans.view_of())
         lines.push(DisplayLine { prefix: "", body: top_body, kind: "card_edge", spans: top_spans })
@@ -2110,15 +2699,20 @@ priv fn turn_meta(routed: str, elapsed_ms: u64, tokens: Option<u64>) -> str {
     meta
 }
 
-priv fn menu_entry(mut v: tui.View<TuiMsg>, width: u64, selected: bool, check: bool, on: bool, label: str, desc: str, c: Rose) {
+priv fn menu_entry(mut v: tui.View<TuiMsg>, width: u64, left: u64, selected: bool, check: bool, on: bool, label: str, desc: str, c: Rose) {
     let row_bg = if selected { c.select_bg } else { c.base }
+    let used: u64 = if check { 4u64 + sw(label) } else { sw(label) }
+    let colw: u64 = 18u64
+    let pad: u64 = if colw > used { colw - used } else { 0u64 }
     v.rich(tui.TextOptions { width: .fixed(width.to_u16()), background: row_bg }) { v =>
+        if left > 0u64 {
+            v.span(spaces(left), tui.Style { foreground: c.overlay })
+        }
         if selected {
             v.span("▌ ", tui.Style { foreground: c.lavender, bold: true })
         } else {
             v.span("  ", tui.Style { foreground: c.overlay })
         }
-        let used: u64 = 0u64
         if check {
             let marker = if on { "[x]" } else { "[ ]" }
             let mst: tui.Style = if on {
@@ -2130,9 +2724,6 @@ priv fn menu_entry(mut v: tui.View<TuiMsg>, width: u64, selected: bool, check: b
             }
             v.span(marker, mst)
             v.span(" ", tui.Style { foreground: c.overlay })
-            used = 4u64 + sw(label)
-        } else {
-            used = sw(label)
         }
         let lst: tui.Style = if selected {
             tui.Style { foreground: c.text, bold: true }
@@ -2140,8 +2731,6 @@ priv fn menu_entry(mut v: tui.View<TuiMsg>, width: u64, selected: bool, check: b
             tui.Style { foreground: c.subtext }
         }
         v.span(label, lst)
-        let colw: u64 = 18u64
-        let pad: u64 = if colw > used { colw - used } else { 0u64 }
         v.span(spaces(pad + 2u64), tui.Style { foreground: c.overlay })
         let dst: tui.Style = if selected {
             tui.Style { foreground: c.subtext }
@@ -2152,35 +2741,7 @@ priv fn menu_entry(mut v: tui.View<TuiMsg>, width: u64, selected: bool, check: b
     }
 }
 
-priv fn key_hints_line(mut v: tui.View<TuiMsg>, compact: bool, c: Rose) {
-    let k = tui.Style { foreground: c.text, background: c.select_bg, bold: true }
-    let l = tui.Style { foreground: c.overlay }
-    if compact {
-        v.rich { v =>
-            v.span(" j/k ", k)
-            v.span(" ", l)
-            v.span(" enter ", k)
-            v.span(" ", l)
-            v.span(" space ", k)
-            v.span(" ", l)
-            v.span(" q ", k)
-            v.span(" salir", l)
-        }
-    } else {
-        v.rich { v =>
-            v.span(" j/k ", k)
-            v.span(" mover   ", l)
-            v.span(" enter ", k)
-            v.span(" abrir   ", l)
-            v.span(" space ", k)
-            v.span(" toggle   ", l)
-            v.span(" q ", k)
-            v.span(" salir", l)
-        }
-    }
-}
-
-priv fn draw_logo(mut v: tui.View<TuiMsg>, art: LogoArt, pulse: f64) {
+priv fn draw_logo(mut v: tui.View<TuiMsg>, art: LogoArt, pulse: f64, mono: bool) {
     for y in 0..art.h {
         v.rich { v =>
             let x: u64 = 0u64
@@ -2203,7 +2764,8 @@ priv fn draw_logo(mut v: tui.View<TuiMsg>, art: LogoArt, pulse: f64) {
                 } else {
                     fg
                 }
-                v.span(text, tui.Style { foreground: ui.tokens.PackedColor.hex(shown) })
+                let tinted: u32 = tint_rgb(shown, mono)
+                v.span(text, tui.Style { foreground: ui.tokens.PackedColor.hex(tinted) })
             }
         }
     }
@@ -2226,47 +2788,28 @@ priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c:
             v.spacer(.fixed(1), .fixed(hl.top_gap.to_u16()))
         }
         v.col(tui.Box { width: .fixed(menu_w.to_u16()), height: .Hug, align: .Start }) { mut v =>
-            draw_logo(mut v, art, pulse)
-            if big {
-                v.spacer(.fixed(1), .fixed(1))
-                v.col(tui.Box { width: .Fill, height: .Hug, align: .Center }) { mut v =>
-                    v.rich { v =>
-                        v.span("FLM 0.1.0", tui.Style { foreground: c.text, bold: true })
-                        v.span("  ·  Fast · Lean · Minimal", tui.Style { foreground: c.subtext })
-                    }
-                }
-                v.spacer(.fixed(1), .fixed(1))
-                v.divider(foreground: c.lavender, border: .Single)
-                v.spacer(.fixed(1), .fixed(1))
-                v.text("MENU", foreground: c.overlay, bold: true)
-                v.spacer(.fixed(1), .fixed(1))
-                menu_entry(mut v, menu_w, s.menu_cursor == 0u64, false, false, "Chat", "abrir chat", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 1u64, false, false, "Models", "catálogo de modelos", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 2u64, true, s.policy.write, "write_file", "permitir escritura", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 3u64, true, s.policy.shell, "run_command", "permitir shell", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 4u64, false, false, "Clear transcript", "borrar conversación", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 5u64, false, false, "Quit", "salir de flm", c)
-                v.spacer(.fixed(1), .fixed(1))
-                v.divider(foreground: c.border, border: .Single)
-                v.spacer(.fixed(1), .fixed(1))
-                key_hints_line(mut v, false, c)
-            } else {
-                v.col(tui.Box { width: .Fill, height: .Hug, align: .Center }) { mut v =>
-                    v.rich { v =>
-                        v.span("FLM 0.1.0", tui.Style { foreground: c.text, bold: true })
-                        v.span("  ·  Fast · Lean · Minimal", tui.Style { foreground: c.overlay })
-                    }
-                }
-                v.spacer(.fixed(1), .fixed(1))
-                v.text("MENU", foreground: c.overlay, bold: true)
-                menu_entry(mut v, menu_w, s.menu_cursor == 0u64, false, false, "Chat", "abrir chat", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 1u64, false, false, "Models", "catálogo de modelos", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 2u64, true, s.policy.write, "write_file", "permitir escritura", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 3u64, true, s.policy.shell, "run_command", "permitir shell", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 4u64, false, false, "Clear transcript", "borrar conversación", c)
-                menu_entry(mut v, menu_w, s.menu_cursor == 5u64, false, false, "Quit", "salir de flm", c)
-                key_hints_line(mut v, true, c)
+            draw_logo(mut v, art, pulse, s.mono)
+            if hl.tagline_y > hl.logo_y + art.h {
+                v.spacer(.fixed(1), .fixed((hl.tagline_y - hl.logo_y - art.h).to_u16()))
             }
+            let suf_col = if big { c.subtext } else { c.overlay }
+            v.col(tui.Box { width: .Fill, height: .Hug, align: .Center }) { mut v =>
+                v.rich { v =>
+                    v.span("FLM 0.1.0", tui.Style { foreground: c.text, bold: true })
+                    v.span("  ·  Fast · Lean · Minimal", tui.Style { foreground: suf_col })
+                }
+            }
+            if hl.menu_y > hl.tagline_y + 1u64 {
+                v.spacer(.fixed(1), .fixed((hl.menu_y - hl.tagline_y - 1u64).to_u16()))
+            }
+            let menu_content_w: u64 = 43u64
+            let menu_left: u64 = if menu_w > menu_content_w { (menu_w - menu_content_w) / 2u64 + 3u64 } else { 0u64 }
+            menu_entry(mut v, menu_w, menu_left, s.menu_cursor == 0u64, false, false, "Chat", "abrir chat", c)
+            menu_entry(mut v, menu_w, menu_left, s.menu_cursor == 1u64, false, false, "Models", "catálogo de modelos", c)
+            menu_entry(mut v, menu_w, menu_left, s.menu_cursor == 2u64, true, s.policy.write, "write_file", "permitir escritura", c)
+            menu_entry(mut v, menu_w, menu_left, s.menu_cursor == 3u64, true, s.policy.shell, "run_command", "permitir shell", c)
+            menu_entry(mut v, menu_w, menu_left, s.menu_cursor == 4u64, false, false, "Clear transcript", "borrar conversación", c)
+            menu_entry(mut v, menu_w, menu_left, s.menu_cursor == 5u64, false, false, "Quit", "salir de flm", c)
         }
     }
 }
@@ -2274,7 +2817,8 @@ priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c:
 priv fn draw_models(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c: Rose) {
     let body_h: u64 = if rows > 6u64 { rows - 5u64 } else { 1u64 }
     let list_h: u64 = if body_h > 4u64 { body_h - 4u64 } else { 1u64 }
-    v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(2, 0) }) { mut v =>
+    let pad_x: u64 = layout_metrics(cols).pad_x
+    v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(pad_x.to_u8(), 0) }) { mut v =>
         v.col(tui.Box { width: .Fill, height: .Hug, align: .Start }) { mut v =>
             v.text("Models", foreground: c.text, bold: true)
             v.spacer(.fixed(1), .fixed(1))
@@ -2332,7 +2876,18 @@ priv fn transcript_view(mut v: tui.View<TuiMsg>, lines: Vec<DisplayLine>, start:
         let pst = prefix_style(line.kind, c)
         let bst = body_style(line.kind, c)
         let row_bg = line_bg(line.kind, c)
-        v.rich(tui.TextOptions { width: .Fill, background: row_bg }) { v =>
+        let fixed_w: bool = line.bg_w > 0u64
+        let opts = if fixed_w {
+            tui.TextOptions { width: .fixed(line.bg_w.to_u16()), background: row_bg }
+        } else {
+            tui.TextOptions { width: .Fill, background: row_bg }
+        }
+        v.rich(opts) { v =>
+            if line.gutter.len() > 0u64 {
+                v.span("│ ", tui.Style { foreground: c.border })
+            } else {
+                v.span("  ", tui.Style { foreground: c.base })
+            }
             v.span(line.prefix, pst)
             if line.spans.len() == 0u64 {
                 v.span(line.body, bst)
@@ -2346,6 +2901,14 @@ priv fn transcript_view(mut v: tui.View<TuiMsg>, lines: Vec<DisplayLine>, start:
     }
 }
 
+priv fn tab_counter(idx: u64, total: u64) -> str {
+    if total > 1u64 {
+        " ‹ ${std.num.min<u64>(idx + 1u64, total)}/${total} › "
+    } else {
+        ""
+    }
+}
+
 priv fn draw_file_panel(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, panel_w: u64, c: Rose) {
     if s.files.len() == 0u64 || panel_w < 20u64 {
         return
@@ -2355,7 +2918,9 @@ priv fn draw_file_panel(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, panel_w
     let inner_w: u64 = if panel_w > 4u64 { panel_w - 3u64 } else { 1u64 }
     v.col(tui.Box { width: .fixed(panel_w.to_u16()), height: .Fill, background: c.base, border: .LeftThin, border_color: c.border, padding: .xy(1, 0), align: .Start }) { mut v =>
         let mode_lbl = if s.panel_mode == 0u8 { "DIFF" } else { "FILE" }
-        let path_max: u64 = if inner_w > 20u64 { inner_w - 20u64 } else { 5u64 }
+        let tab_lbl = tab_counter(idx, s.files.len())
+        let tab_w: u64 = sw(tab_lbl)
+        let path_max: u64 = if inner_w > 20u64 + tab_w { inner_w - 20u64 - tab_w } else { 5u64 }
         let pfit = fit_str(p.path.clone(), path_max)
         v.rich(tui.TextOptions { width: .Fill, background: c.base, height: .fixed(1) }) { v =>
             v.span("✎ ", tui.Style { foreground: c.lavender, bold: true })
@@ -2366,6 +2931,10 @@ priv fn draw_file_panel(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, panel_w
             v.span("−${p.removed}", tui.Style { foreground: c.red, bold: true })
             v.span(" ", tui.Style { foreground: c.overlay })
             v.span(" ${mode_lbl} ", tui.Style { foreground: c.text, background: c.accent_dim, bold: true })
+            if tab_lbl.len() > 0u64 {
+                v.span(" ", tui.Style { foreground: c.overlay })
+                v.span(tab_lbl, tui.Style { foreground: c.subtext, background: c.select_bg, bold: true })
+            }
         }
         v.divider(foreground: c.border, border: .Single)
         let pv: Vec<Vec<StyledSpan>> = if s.panel_mode == 0u8 {
@@ -2378,24 +2947,46 @@ priv fn draw_file_panel(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, panel_w
         let max_scroll: u64 = if total > avail_h { total - avail_h } else { 0u64 }
         let scroll: u64 = if s.panel_scroll > max_scroll { max_scroll } else { s.panel_scroll }
         let end: u64 = if scroll + avail_h < total { scroll + avail_h } else { total }
-        for li in scroll..end {
-            let seg = pv[li].clone()
-            v.rich(tui.TextOptions { width: .Fill, background: c.base }) { v =>
-                for k in 0..seg.len() {
-                    let sp = seg[k]
-                    v.span(sp.text.clone(), span_style(sp.kind, c))
+        v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+            v.col(tui.Box { width: .Fill, height: .Fill, align: .Start }) { mut v =>
+                for li in scroll..end {
+                    let seg = pv[li].clone()
+                    v.rich(tui.TextOptions { width: .Fill, background: c.base }) { v =>
+                        for k in 0..seg.len() {
+                            let sp = seg[k]
+                            v.span(sp.text.clone(), span_style(sp.kind, c))
+                        }
+                    }
+                }
+                if rows > 14u64 {
+                    let hint = if total > avail_h {
+                        "${scroll + 1u64}–${end}/${total} · ctrl+t diff/file · ctrl+u/d scroll · ctrl+b ocultar"
+                    } else {
+                        "ctrl+t diff/file · ctrl+b ocultar"
+                    }
+                    v.text(fit_str(hint, inner_w), foreground: c.overlay)
+                }
+            }
+            if total > avail_h {
+                v.col(tui.Box { width: .fixed(1), height: .Fill }) { mut v =>
+                    draw_scrollbar(mut v, avail_h, total, scroll, c)
                 }
             }
         }
-        if rows > 14u64 {
-            let hint = if total > avail_h {
-                "ctrl+t diff/file · ctrl+u/d scroll · ctrl+b ocultar"
-            } else {
-                "ctrl+t diff/file · ctrl+b ocultar"
-            }
-            v.text(fit_str(hint, inner_w), foreground: c.overlay)
-        }
     }
+}
+
+priv fn command_preview_lines(command: str, width: u64) -> Vec<Vec<StyledSpan>> {
+    let out: Vec<Vec<StyledSpan>> = []
+    let wrapped = wrap_line(command, width)
+    for line in wrapped {
+        let seg: Vec<StyledSpan> = [
+            StyledSpan { text: "$ ", kind: "result_arrow" }
+            StyledSpan { text: line.clone(), kind: "code_block" }
+        ]
+        out.push(move seg)
+    }
+    out
 }
 
 priv fn draw_approval(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c: Rose) {
@@ -2404,34 +2995,45 @@ priv fn draw_approval(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64
     let max_h: u64 = if rows > 8u64 { rows - 6u64 } else { 6u64 }
     let inner_w: u64 = if w > 6u64 { w - 6u64 } else { 2u64 }
     let max_inner_h: u64 = if max_h > 4u64 { max_h - 4u64 } else { 2u64 }
-    let pv = preview_diff_lines(s.approval_diff, inner_w)
-    let plain_cap: u64 = if max_inner_h > 4u64 { max_inner_h - 4u64 } else { 1u64 }
-    let shown: u64 = if pv.len() <= plain_cap {
-        pv.len()
-    } else if plain_cap > 1u64 {
-        plain_cap - 1u64
+    let is_shell: bool = s.approval_tool == "run_command"
+    let pv: Vec<Vec<StyledSpan>> = if is_shell {
+        command_preview_lines(s.approval_command, inner_w)
     } else {
-        1u64
+        preview_diff_lines(s.approval_diff, inner_w)
     }
-    let has_more: bool = pv.len() > shown
-    let inner_h: u64 = 4u64 + shown + (if has_more { 1u64 } else { 0u64 })
+    let total: u64 = pv.len()
+    let body_cap: u64 = if max_inner_h > 5u64 { max_inner_h - 5u64 } else { 1u64 }
+    let has_more: bool = total > body_cap
+    let visible: u64 = if has_more { body_cap } else { total }
+    let max_scroll: u64 = if total > visible { total - visible } else { 0u64 }
+    let scroll: u64 = if s.approval_scroll > max_scroll { max_scroll } else { s.approval_scroll }
+    let end: u64 = if scroll + visible < total { scroll + visible } else { total }
+    let inner_h: u64 = 4u64 + visible + (if has_more { 1u64 } else { 0u64 })
     let h: u64 = inner_h + 4u64
-    let path_max: u64 = if inner_w > 28u64 { inner_w - 26u64 } else { 6u64 }
-    let pfit = fit_str(s.approval_path, path_max)
     v.overlay("approval", border: .Rounded, border_color: c.lavender, background: c.surface, width: .fixed(w.to_u16()), height: .fixed(h.to_u16()), padding: .xy(2, 1), anchor: .Center, backdrop_alpha: 140u8) { mut v =>
         v.rich { v =>
-            v.span("⚠ aprobar write_file", tui.Style { foreground: c.yellow, bold: true })
-            v.span("  ", tui.Style { foreground: c.overlay })
-            v.span(pfit, tui.Style { foreground: c.text, bold: true })
+            if is_shell {
+                v.span("⚠ aprobar run_command", tui.Style { foreground: c.yellow, bold: true })
+            } else {
+                v.span("⚠ aprobar write_file", tui.Style { foreground: c.yellow, bold: true })
+                v.span("  ", tui.Style { foreground: c.overlay })
+                let path_max: u64 = if inner_w > 28u64 { inner_w - 26u64 } else { 6u64 }
+                let pfit = fit_str(s.approval_path, path_max)
+                v.span(pfit, tui.Style { foreground: c.text, bold: true })
+            }
         }
-        v.rich { v =>
-            v.span("+${s.approval_added}", tui.Style { foreground: c.teal, bold: true })
-            v.span("  ", tui.Style { foreground: c.overlay })
-            v.span("−${s.approval_removed}", tui.Style { foreground: c.red, bold: true })
-            v.span("  líneas", tui.Style { foreground: c.subtext })
+        if is_shell {
+            v.text("se ejecutará en shell (sh -c)", foreground: c.subtext)
+        } else {
+            v.rich { v =>
+                v.span("+${s.approval_added}", tui.Style { foreground: c.teal, bold: true })
+                v.span("  ", tui.Style { foreground: c.overlay })
+                v.span("−${s.approval_removed}", tui.Style { foreground: c.red, bold: true })
+                v.span("  líneas", tui.Style { foreground: c.subtext })
+            }
         }
         v.divider(foreground: c.border, border: .Single)
-        for li in 0..shown {
+        for li in scroll..end {
             let seg = pv[li].clone()
             v.rich(tui.TextOptions { width: .Fill, background: c.surface }) { v =>
                 for k in 0..seg.len() {
@@ -2441,7 +3043,10 @@ priv fn draw_approval(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64
             }
         }
         if has_more {
-            v.text("  … +${pv.len() - shown} líneas", foreground: c.overlay)
+            v.rich { v =>
+                v.span("  líneas ${scroll + 1u64}–${end} de ${total}", tui.Style { foreground: c.overlay })
+                v.span("  ·  PgUp/PgDn", tui.Style { foreground: c.border_focus })
+            }
         }
         v.rich { v =>
             let key_ok = tui.Style { foreground: c.base, background: c.teal, bold: true }
@@ -2454,7 +3059,7 @@ priv fn draw_approval(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64
                 v.span(" n ", key_no)
                 v.span(" rechazar   ", lbl)
                 v.span(" a ", key_all)
-                v.span(" siempre", lbl)
+                v.span(" aprobar todo", lbl)
             } else {
                 v.span(" y ", key_ok)
                 v.span(" ok  ", lbl)
@@ -2467,22 +3072,87 @@ priv fn draw_approval(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64
     }
 }
 
+priv fn current_context_window(s: TuiState) -> Option<u64> {
+    for m in s.models {
+        if m.id == s.model {
+            return m.context_window
+        }
+    }
+    .None
+}
+
+priv fn context_gauge(used: u64, total: u64) -> str {
+    let filled: u64 = if total == 0u64 { 0u64 } else { std.num.min<u64>(4u64, used * 4u64 / total) }
+    let bar = ""
+    for i in 0..4u64 {
+        if i < filled {
+            bar.push("▰")
+        } else {
+            bar.push("▱")
+        }
+    }
+    "${bar} ${fmt_tokens(used)}/${fmt_context(total)}"
+}
+
+priv fn draw_chat_welcome(mut v: tui.View<TuiMsg>, c: Rose) {
+    v.col(tui.Box { width: .Hug, height: .Hug, align: .Center }) { mut v =>
+        v.rich { v =>
+            v.span("⢿ ", tui.Style { foreground: c.blood, bold: true })
+            v.span("FLM 0.1.0", tui.Style { foreground: c.text, bold: true })
+        }
+        v.spacer(.fixed(1), .fixed(1))
+        v.text("Pregunta algo o escribí /help", foreground: c.subtext)
+        v.spacer(.fixed(1), .fixed(1))
+        let chips: [str; 4] = [" /model ", " /mode ", " /write ", " /shell "]
+        v.rich { v =>
+            for chip in chips {
+                v.span(chip, tui.Style { foreground: c.text, background: c.select_bg, bold: true })
+                v.span(" ", tui.Style { foreground: c.base })
+            }
+        }
+    }
+}
+
+priv fn draw_scrollbar(mut v: tui.View<TuiMsg>, view_h: u64, total: u64, start: u64, c: Rose) {
+    if view_h == 0u64 || total <= view_h {
+        return
+    }
+    let scrollable: u64 = total - view_h
+    let raw_thumb: u64 = view_h * view_h / total
+    let thumb_h: u64 = if raw_thumb < 1u64 { 1u64 } else if raw_thumb > view_h { view_h } else { raw_thumb }
+    let top: u64 = if scrollable > 0u64 { start * (view_h - thumb_h) / scrollable } else { 0u64 }
+    if top > 0u64 {
+        v.spacer(.fixed(1), .fixed(top.to_u16()))
+    }
+    for _i in 0..thumb_h {
+        v.text("▌", foreground: c.border_focus)
+    }
+}
+
 pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
     let cols: u64 = v.width().to_u64()
     let rows: u64 = v.height().to_u64()
-    let c = rose()
+    let c = rose_for(s.mono)
+    let lm = layout_metrics(cols)
+    let pad_x: u64 = lm.pad_x
     let screen_badge = match s.screen {
         .Home => "MENU"
         .Chat => "CHAT"
         .Models => "MODELS"
     }
-    v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: c.base, padding: .xy(2, 1) }) { mut v =>
-        v.row_keyed("header", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(2, 0), align: .Center }) { mut v =>
+    v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: c.base, padding: .xy(pad_x.to_u8(), 1) }) { mut v =>
+        v.row_keyed("header", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(pad_x.to_u8(), 0), align: .Center }) { mut v =>
             v.rich { v =>
                 v.span("⢿ ", tui.Style { foreground: c.blood, bold: true })
                 v.span("flm", tui.Style { foreground: c.text, bold: true })
                 v.span("  › ", tui.Style { foreground: c.border_focus })
                 v.span(" ${screen_badge} ", tui.Style { foreground: c.text, background: c.select_bg, bold: true })
+            }
+            if s.screen == .Chat && s.scroll > 0u64 {
+                v.spacer(.Fill, .fixed(1))
+                v.rich { v =>
+                    v.span("↑ ${s.scroll} líneas ", tui.Style { foreground: c.subtext, background: c.select_bg })
+                }
             }
         }
         v.divider(foreground: c.border, border: .Single)
@@ -2503,21 +3173,33 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 build_display(s, cols)
             }
             let total = lines.len()
-            let view_h: u64 = if rows > 11u64 { rows - 10u64 } else { 1u64 }
+            let comp_h = input_height(s)
+            let sugg = current_slash(s)
+            let sugg_h: u64 = if sugg.len() > 0u64 { 1u64 } else { 0u64 }
+            let fixed_rows: u64 = 9u64 + comp_h + sugg_h
+            let view_h: u64 = if rows > fixed_rows { rows - fixed_rows } else { 1u64 }
             let scrollable: u64 = if total > view_h { total - view_h } else { 0u64 }
             let back: u64 = if s.scroll > scrollable { scrollable } else { s.scroll }
             let start: u64 = scrollable - back
             let end: u64 = if start + view_h < total { start + view_h } else { total }
-            if use_split {
-                v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
-                    v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(2, 0), justify: .End }) { mut v =>
+            let empty_chat: bool = total == 0u64 && s.pending.len() == 0u64 && !s.busy
+            v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+                v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(pad_x.to_u8(), 0), justify: .End, align: .Start }) { mut v =>
+                    if empty_chat {
+                        v.col(tui.Box { width: .Fill, height: .Hug, align: .Center }) { mut v =>
+                            draw_chat_welcome(mut v, c)
+                        }
+                    } else {
                         transcript_view(mut v, lines, start, end, c)
                     }
-                    draw_file_panel(s, mut v, rows, panel_w, c)
                 }
-            } else {
-                v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(2, 0), justify: .End }) { mut v =>
-                    transcript_view(mut v, lines, start, end, c)
+                if total > view_h {
+                    v.col(tui.Box { width: .fixed(1), height: .Fill }) { mut v =>
+                        draw_scrollbar(mut v, view_h, total, start, c)
+                    }
+                }
+                if use_split {
+                    draw_file_panel(s, mut v, rows, panel_w, c)
                 }
             }
         } else if s.screen == .Home {
@@ -2526,10 +3208,28 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
             draw_models(s, mut v, rows, cols, c)
         }
         if s.screen == .Chat {
+            let sugg = current_slash(s)
+            if sugg.len() > 0u64 {
+                let sel: u64 = if s.slash_idx < sugg.len() { s.slash_idx } else { 0u64 }
+                v.row_keyed("slash", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(1, 0), align: .Center }) { mut v =>
+                    v.rich { v =>
+                        for i in 0..sugg.len() {
+                            if i == sel {
+                                v.span(" ${sugg[i]} ", tui.Style { foreground: c.text, background: c.accent_dim, bold: true })
+                            } else {
+                                v.span(" ${sugg[i]} ", tui.Style { foreground: c.overlay })
+                            }
+                        }
+                    }
+                }
+            }
+            let comp_h = input_height(s)
             let pulsing: bool = s.busy && ((s.spin / 3u64) % 2u64) == 0u64
             let comp_border = if pulsing { c.accent_dim } else { c.border_focus }
             v.row_keyed("composer", tui.Box { width: .Fill, background: c.base, border: .Rounded, border_color: comp_border, padding: .xy(1, 1), align: .Center }) { mut v =>
                 v.text("❯ ", foreground: c.lavender, bold: true)
+                let input_w: u64 = if cols > 14u64 { cols - 14u64 } else { 4u64 }
+                s.input.sync_scroll(input_w.to_u16(), comp_h.to_u16())
                 tui.text_input(
                     mut v,
                     "input",
@@ -2537,6 +3237,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                     "Message flm…",
                     tui.TextInputOptions {
                         width: .Fill
+                        height: .fixed(comp_h.to_u16())
                         border: .None
                         background: c.base
                         foreground: c.text
@@ -2545,21 +3246,40 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 )
             }
         }
-        v.row_keyed("status", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(2, 0), align: .Center }) { mut v =>
+        v.row_keyed("status", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(pad_x.to_u8(), 0), align: .Center }) { mut v =>
+            let compact: bool = cols < 78u64
+            let show_cwd: bool = cols >= 78u64
+            let mode_st: tui.Style = match s.mode {
+                .Plan => tui.Style { foreground: c.subtext, background: c.select_bg }
+                .Build => tui.Style { foreground: c.text, background: c.select_bg, bold: true }
+                .Auto => tui.Style { foreground: c.yellow, background: c.select_bg, bold: true }
+                .Yolo => tui.Style { foreground: c.red, background: c.select_bg, bold: true }
+            }
             v.rich { v =>
+                v.span(" ${mode_name(s.mode)} ", mode_st)
                 v.span(" ${s.model.clone()} ", tui.Style { foreground: c.text, background: c.select_bg, bold: true })
-                v.span("  ", tui.Style { foreground: c.overlay })
-                let cwd_text = if s.cwd.len() > 0 { s.cwd.clone() } else { "~" }
-                v.span(cwd_text, tui.Style { foreground: c.subtext, bold: true })
+                if show_cwd {
+                    v.span("  ", tui.Style { foreground: c.overlay })
+                    let cwd_text = if s.cwd.len() > 0 { s.cwd.clone() } else { "~" }
+                    v.span(cwd_text, tui.Style { foreground: c.subtext, bold: true })
+                }
                 v.span("  ", tui.Style { foreground: c.border })
-                v.span("write ", tui.Style { foreground: c.overlay })
+                if compact {
+                    v.span("w ", tui.Style { foreground: c.overlay })
+                } else {
+                    v.span("write ", tui.Style { foreground: c.overlay })
+                }
                 if s.policy.write {
                     v.span(" ON ", tui.Style { foreground: c.base, background: c.yellow, bold: true })
                 } else {
                     v.span("off", tui.Style { foreground: c.subtext })
                 }
                 v.span("  ", tui.Style { foreground: c.border })
-                v.span("shell ", tui.Style { foreground: c.overlay })
+                if compact {
+                    v.span("s ", tui.Style { foreground: c.overlay })
+                } else {
+                    v.span("shell ", tui.Style { foreground: c.overlay })
+                }
                 if s.policy.shell {
                     v.span(" ON ", tui.Style { foreground: c.base, background: c.yellow, bold: true })
                 } else {
@@ -2568,29 +3288,40 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
             }
             v.spacer(.Fill, .fixed(1))
             v.rich { v =>
+                if s.toast.len() > 0u64 {
+                    v.span(" ${s.toast} ", tui.Style { foreground: c.text, background: c.accent_dim, bold: true })
+                    v.span("  ", tui.Style { foreground: c.overlay })
+                }
                 if s.busy {
                     let ticks: u64 = if s.spin >= s.turn_spin { s.spin - s.turn_spin } else { 0u64 }
                     let elapsed: u64 = ticks * 80u64
-                    v.span("${tui.kit.spinner_glyph(s.spin)} ${spinner_verb(s.spin)}…", tui.Style { foreground: c.lavender, bold: true })
-                    if elapsed >= 1_000u64 {
-                        v.span("  ${fmt_duration(elapsed)}", tui.Style { foreground: c.overlay })
+                    if s.status == "canceling" {
+                        v.span("cancelando…", tui.Style { foreground: c.yellow, bold: true })
+                    } else {
+                        v.span("${tui.kit.spinner_glyph(s.spin)} ${spinner_verb(s.spin)}…", tui.Style { foreground: c.lavender, bold: true })
+                        if elapsed >= 1_000u64 {
+                            v.span("  ${fmt_duration(elapsed)}", tui.Style { foreground: c.overlay })
+                        }
+                        v.span("  esc cancelar", tui.Style { foreground: c.overlay })
                     }
                 } else if s.status == "error" {
                     v.span("✗ error", tui.Style { foreground: c.red, bold: true })
                 } else {
-                    match s.last_tokens {
-                        .Some(tok) => {
-                            v.span("${fmt_tokens(tok)} tok", tui.Style { foreground: c.subtext })
-                            v.span(" · ", tui.Style { foreground: c.border })
+                    if cols >= 96u64 {
+                        match s.last_tokens {
+                            .Some(tok) => {
+                                match current_context_window(s) {
+                                    .Some(total) => {
+                                        if total > 0u64 {
+                                            v.span(context_gauge(tok, total), tui.Style { foreground: c.subtext })
+                                            v.span(" · ", tui.Style { foreground: c.border })
+                                        }
+                                    }
+                                    .None => {}
+                                }
+                            }
+                            .None => {}
                         }
-                        .None => {}
-                    }
-                    match s.last_ms {
-                        .Some(ms) => {
-                            v.span("${fmt_duration(ms)}", tui.Style { foreground: c.subtext })
-                            v.span(" · ", tui.Style { foreground: c.border })
-                        }
-                        .None => {}
                     }
                     v.span("● ready", tui.Style { foreground: c.teal, bold: true })
                 }
@@ -2610,9 +3341,6 @@ priv fn emit(sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, move msg: TuiMs
     let _ = waker.wake()
 }
 
-priv fn worker_system_prompt() -> str {
-    "You are a precise coding assistant running inside a terminal harness. Only call a tool when the request needs it (inspecting or modifying files or running commands); answer directly for simple conversation. Keep answers concise."
-}
 
 priv fn text_lines(text: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -2710,27 +3438,54 @@ priv fn wait_decision(jobs: std.sync.Channel<Job>) -> u8 needs { std.sys.Clock }
     decision
 }
 
+priv fn drain_cancel(jobs: std.sync.Channel<Job>) -> bool {
+    let cancel: bool = false
+    loop {
+        match jobs.try_recv() {
+            .Ok(job) => {
+                if job.kind == JobKind.Cancel {
+                    cancel = true
+                    break
+                }
+            }
+            .Err(_) => {
+                break
+            }
+        }
+    }
+    cancel
+}
+
 priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, jobs: std.sync.Channel<Job>, sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) -> () needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
     let model = if job.model.len() > 0 { job.model.clone() } else { cfg.defaultModel.clone() }
     let started_ns: u64 = std.perf.now_ns()
     let total_tokens: u64 = 0u64
     let any_tokens: bool = false
+    let mode: AgentMode = job.mode
+    let sys_prompt = mode_system_prompt(mode)
+    if history.len() > 0u64 {
+        history[0].content = .Some(sys_prompt)
+    } else {
+        history.push(ChatMessage { role: "system", content: .Some(sys_prompt), tool_calls: .None, tool_call_id: .None })
+    }
     history.push(ChatMessage { role: "user", content: .Some(job.prompt.clone()), tool_calls: .None, tool_call_id: .None })
     let policy = job.policy
-    let auto_approve: bool = job.approve_all
+    let auto_approve: bool = false
+    let max_steps: u64 = 24u64
     let step: u64 = 0
     let done = false
-    while !done && step < 8u64 {
+    while !done && step < max_steps {
         step += 1
         let attempt: Result<CompletionOutcome, FlmError> = try {
-            .Ok(stream_complete(
+            .Ok(stream_complete_cancel(
                 cfg,
                 key,
                 model.clone(),
                 history.clone(),
-                .Some(tool_specs()),
+                .Some(tool_specs_for_mode(mode)),
                 .None,
                 { text => { emit(sink, waker, TuiMsg.Delta { text: "${text}" }) } },
+                { => drain_cancel(jobs) },
             )?)
         } catch {
             e => .Err(e)
@@ -2741,6 +3496,12 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                 done = true
             }
             .Ok(out) => {
+                if out.cancelled {
+                    let elapsed_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
+                    let tokens: Option<u64> = if any_tokens { .Some(total_tokens) } else { .None }
+                    emit(sink, waker, TuiMsg.TurnDone { routed_via: out.routed_via, served_model: out.served_model, elapsed_ms, tokens })
+                    done = true
+                } else {
                 match out.usage {
                     .Some(u) => {
                         match u.total_tokens {
@@ -2767,35 +3528,35 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                         emit(sink, waker, TuiMsg.ToolStarted { name: call.function.name.clone(), arguments: call.function.arguments.clone() })
                         let name = call.function.name.clone()
                         let args = call.function.arguments.clone()
-                        let res: str = if name == "write_file" && policy.write {
-                            let wa = std.json.decode<WriteArgs>(args.clone()) ?? WriteArgs { path: "", content: "" }
-                            if wa.path.len() == 0u64 {
+                        let tool_started_ns: u64 = std.perf.now_ns()
+                        let out_diff = ""
+                        let res: str = if name == "write_file" {
+                            if mode == AgentMode.Plan {
+                                "error: write_file is disabled in plan mode"
+                            } else if !policy.write {
                                 dispatch_tool(name, args, policy)
                             } else {
-                                let (existed, before) = read_before(wa.path)
-                                let (diff, added, removed) = build_diff(before, wa.content)
-                                if auto_approve {
-                                    let r = dispatch_tool(name, args, policy)
-                                    if !r.starts_with("error:") {
-                                        emit(sink, waker, TuiMsg.FilePreview {
-                                            path: wa.path.clone()
-                                            content: wa.content.clone()
-                                            diff: diff.clone()
-                                            added
-                                            removed
-                                            new_file: !existed
-                                        })
-                                    }
-                                    r
+                                let wa = std.json.decode<WriteArgs>(args.clone()) ?? WriteArgs { path: "", content: "" }
+                                if wa.path.len() == 0u64 {
+                                    dispatch_tool(name, args, policy)
                                 } else {
-                                    emit(sink, waker, TuiMsg.ToolApproval { path: wa.path.clone(), diff: diff.clone(), added, removed })
-                                    let decision = wait_decision(jobs)
-                                    if decision == 1u8 || decision == 3u8 {
+                                    let (existed, before) = read_before(wa.path)
+                                    let (diff, added, removed) = build_diff(before, wa.content)
+                                    let needs_approval: bool = mode_write_requires_approval(mode) && !auto_approve
+                                    let approved: bool = if needs_approval {
+                                        emit(sink, waker, TuiMsg.ToolApproval { tool: "write_file", path: wa.path.clone(), command: "", diff: diff.clone(), added, removed })
+                                        let decision = wait_decision(jobs)
                                         if decision == 3u8 {
                                             auto_approve = true
                                         }
+                                        decision == 1u8 || decision == 3u8
+                                    } else {
+                                        true
+                                    }
+                                    if approved {
                                         let r = dispatch_tool(name, args, policy)
                                         if !r.starts_with("error:") {
+                                            out_diff = diff.clone()
                                             emit(sink, waker, TuiMsg.FilePreview {
                                                 path: wa.path.clone()
                                                 content: wa.content.clone()
@@ -2811,18 +3572,44 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                                     }
                                 }
                             }
+                        } else if name == "run_command" {
+                            if mode == AgentMode.Plan {
+                                "error: run_command is disabled in plan mode"
+                            } else if !policy.shell {
+                                dispatch_tool(name, args, policy)
+                            } else {
+                                let sh = std.json.decode<ShellArgs>(args.clone()) ?? ShellArgs { command: "" }
+                                let needs_approval: bool = mode_shell_requires_approval(mode) && !auto_approve
+                                let approved: bool = if needs_approval {
+                                    emit(sink, waker, TuiMsg.ToolApproval { tool: "run_command", path: "", command: sh.command.clone(), diff: "", added: 0u64, removed: 0u64 })
+                                    let decision = wait_decision(jobs)
+                                    if decision == 3u8 {
+                                        auto_approve = true
+                                    }
+                                    decision == 1u8 || decision == 3u8
+                                } else {
+                                    true
+                                }
+                                if approved {
+                                    dispatch_tool(name, args, policy)
+                                } else {
+                                    "error: user denied run_command; command not executed"
+                                }
+                            }
                         } else {
                             dispatch_tool(name, args, policy)
                         }
-                        emit(sink, waker, TuiMsg.ToolFinished { detail: res.clone() })
+                        let tool_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), tool_started_ns) / 1_000_000u64
+                        emit(sink, waker, TuiMsg.ToolFinished { detail: res.clone(), elapsed_ms: tool_ms, diff: out_diff.clone() })
                         history.push(ChatMessage { role: "tool", content: .Some(res), tool_calls: .None, tool_call_id: .Some(call.id.clone()) })
                     }
+                }
                 }
             }
         }
     }
     if !done {
-        emit(sink, waker, TuiMsg.TurnError { detail: "max steps reached" })
+        emit(sink, waker, TuiMsg.TurnError { detail: "límite de pasos alcanzado (${max_steps}); pedí continuar para seguir" })
     }
 }
 
@@ -2846,7 +3633,7 @@ priv fn list_models(cfg: Config, key: str, sink: std.sync.Sink<TuiMsg>, waker: t
 priv fn ticker_loop(sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) needs { std.sys.Clock, terminal.TermWakeSys } {
     let running = true
     while running {
-        std.sys.Clock.sleep(std.time.nanos(80_000_000u64))
+        std.sys.Clock.sleep(std.time.nanos(120_000_000u64))
         match sink.send(move TuiMsg.Tick) {
             .Ok(()) => {
                 let _ = waker.wake()
@@ -2860,7 +3647,7 @@ priv fn ticker_loop(sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) needs { 
 
 priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, cfg: Config, key: str) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
     let history: Vec<ChatMessage> = [
-        ChatMessage { role: "system", content: .Some(worker_system_prompt()), tool_calls: .None, tool_call_id: .None }
+        ChatMessage { role: "system", content: .Some(mode_system_prompt(AgentMode.Build)), tool_calls: .None, tool_call_id: .None }
     ]
     let running = true
     while running {
@@ -2895,9 +3682,10 @@ priv fn short_cwd(path: str) -> str {
     if name.len() > 0 { "~/…/${name}" } else { "/" }
 }
 
-pub fn run_tui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
+pub fn run_tui(initial_mode: Option<AgentMode>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
     let cfg = load_config()?
     let key = load_api_key(cfg)?
+    let mode: AgentMode = initial_mode ?? config_mode(cfg)
     let wch = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wch)
     let waker = wch.waker()
@@ -2910,8 +3698,9 @@ pub fn run_tui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
     let rcfg = tui.RunConfig { title: "flm", tick_ms: 0u64 }
     let rt: tui.Runtime<TuiMsg> = tui.Runtime.new<TuiMsg>(120u16, 40u16, ui.tokens.Theme.Dark, terminal.caps_from_env(), rcfg)
     let pwd = std.sys.Env.var("PWD") ?? ""
-    let state = initial_state(cfg.defaultModel.clone(), short_cwd(pwd))
-    run_intro(cfg.defaultModel, state.cwd)
+    let state = initial_state(cfg.defaultModel.clone(), short_cwd(pwd), mode)
+    state.mono = theme_mono_env()
+    run_intro(cfg.defaultModel, state.cwd, mode)
     let rc: i32 = 1i32
     scope {
         let worker = fork { worker_loop(jobs, rx_sink, waker, cfg, key) }
@@ -2924,7 +3713,11 @@ pub fn run_tui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
             inbox,
             { mut s, mut v => draw(mut s, mut v) },
             { mut s, move msg => update(mut s, move msg) },
-            { mut s, ev, _ => handle_event(mut s, ev, job_sink) },
+            { mut s, ev, _ => {
+                let action = handle_event(mut s, ev, job_sink)
+                flush_clipboard(mut s)
+                action
+            } },
         )
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(inbox)
