@@ -1035,11 +1035,11 @@ pub fn build_display(s: TuiState, cols: u64) -> Vec<DisplayLine> {
                     let total = out_lines.len()
                     let cap: u64 = if total < 400u64 { total } else { 400u64 }
                     let j: u64 = 0u64
+                    let wj: u64 = 0u64
                     for raw_line in out_lines {
                         if j < cap {
                             let spans: Vec<StyledSpan> = [StyledSpan { text: raw_line.clone(), kind: "result" }]
                             let wrapped = wrap_spans(spans, body_cols)
-                            let wj = 0u64
                             for seg in move wrapped {
                                 let p = if wj == 0u64 { "  ⎿ " } else { "    " }
                                 let body = spans_body(seg.view_of())

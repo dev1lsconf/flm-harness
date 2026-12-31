@@ -90,6 +90,8 @@ test "tui tool block collapses to one line and expands with ctrl+o" {
     assert expanded[0].body == "Bash($ ls -la)"
     assert expanded[1].prefix == "  ⎿ "
     assert expanded[1].body == "l1"
+    assert expanded[2].prefix == "    "
+    assert expanded[2].body == "l2"
     let hints2: u64 = 0
     let results2: u64 = 0
     for l in expanded {
