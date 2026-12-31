@@ -10,7 +10,7 @@ desarrollo, testing, extensión y operación. Para inicio rápido ver [`README.m
 - un **router HTTP** compatible con OpenAI sobre IPv6 privado/TLS,
 - un **loop de tools** (`read_file`, `list_dir`, `write_file`, `run_command`),
 - una **TUI full-screen** minimalista con identidad Blood,
-- un **intro animado** con simulación líquida y half-blocks.
+- un **intro animado** con lockup braille, halftone/dither y gloss sweep.
 
 Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
 
@@ -57,8 +57,8 @@ Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
 | `tools.blood` | Schemas y dispatch de herramientas; `ToolPolicy { write, shell }`. |
 | `agent.blood` | Loop headless usado por `flm agent`. |
 | `tui_app.blood` | Estado TUI, reducer, renderer markdown, layout, worker y ticker. |
-| `blood_pool.blood` | Simulación de líquido adaptada de lolblood (MIT). |
-| `intro.blood` | Renderer raw del intro y timeline. |
+| `ascii_logo.blood` | Lockup braille FLM: geometría wordmark, gota halftone/dither, hash y paleta. |
+| `intro.blood` | Renderer raw del intro (decode, gloss sweep, onda braille) y timeline. |
 | `*_tests.blood` | Suite offline (config, freellm, tools, agent, tui, intro). |
 
 ## 3. Toolchain y build
@@ -294,8 +294,9 @@ Streaming:
 
 ### Añadir animación al intro
 
-Ver [`docs/INTRO.md`](INTRO.md). Puntos clave: `LOGO_START`, `LOGO_ROW_STEP`, `TOTAL_FRAMES`,
-`DRIP_SPAWN`/`DRIP_COL`, `blend_rgb`; los splashes usan coordenadas de píxel (`2 × fila`).
+Ver [`docs/INTRO.md`](INTRO.md). Puntos clave: `REVEAL_START`/`REVEAL_END`, `GLOSS_START`/
+`GLOSS_END`, `TAGLINE_FRAME`, `HINT_FRAME`, `TOTAL_FRAMES`; geometría y colores en
+`ascii_logo.blood` (`build_logo`, `LogoCell.rank`, `wave_glyph`, `mix_rgb`).
 
 ## 9. Calidad y checklist de PR/commit
 

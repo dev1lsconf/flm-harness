@@ -514,59 +514,6 @@ priv fn rose() -> Rose {
     }
 }
 
-priv const FLM_DROP: [str; 6] = [
-    "  ▄█▄  ",
-    " █████ ",
-    "███████",
-    "███████",
-    " █████ ",
-    "  ▀▀▀  ",
-]
-
-priv const FLM_WORD: [str; 6] = [
-    "███████╗██╗     ███╗   ███╗",
-    "██╔════╝██║     ████╗ ████║",
-    "█████╗  ██║     ██╔████╔██║",
-    "██╔══╝  ██║     ██║╚██╔╝██║",
-    "██║     ███████╗██║ ╚═╝ ██║",
-    "╚═╝     ╚══════╝╚═╝     ╚═╝",
-]
-
-priv fn logo_row_color(i: u64, c: Rose) -> ui.tokens.PackedColor {
-    if i <= 1u64 { c.text }
-    else if i <= 3u64 { c.peach }
-    else { c.subtext }
-}
-
-priv const FLM_DROP_BIG: [str; 8] = [
-    "  ▄██▄  ",
-    " ██████ ",
-    "████████",
-    "████████",
-    "████████",
-    " ██████ ",
-    "  ████  ",
-    "   ▀▀   ",
-]
-
-priv const FLM_WORD_BIG: [str; 8] = [
-    "██████████   ██           ███      ███",
-    "██████████   ██           ████    ████",
-    "██           ██           █████  █████",
-    "██           ██           ██  ████  ██",
-    "████████     ██           ██   ██   ██",
-    "████████     ██           ██        ██",
-    "██           ██████████   ██        ██",
-    "██           ██████████   ██        ██",
-]
-
-priv fn logo_row_color_big(i: u64, c: Rose) -> ui.tokens.PackedColor {
-    if i <= 1u64 { c.text }
-    else if i <= 3u64 { c.peach }
-    else if i <= 5u64 { c.subtext }
-    else { c.overlay }
-}
-
 priv const SPIN_VERBS: [str; 6] = [
     "Pensando",
     "Razonando",
@@ -1856,23 +1803,34 @@ priv fn menu_check(mut v: tui.View<TuiMsg>, selected: bool, on: bool, label: str
     }
 }
 
+priv fn draw_logo(mut v: tui.View<TuiMsg>, art: LogoArt) {
+    for y in 0..art.h {
+        v.rich { v =>
+            let x: u64 = 0u64
+            while x < art.w {
+                let fg: u32 = art.at(x, y).fg
+                let text = ""
+                while x < art.w && art.at(x, y).fg == fg {
+                    let c = art.at(x, y)
+                    if c.cp == 0u32 {
+                        text.push(" ")
+                    } else {
+                        std.text.push_scalar(mut text, c.cp)
+                    }
+                    x += 1u64
+                }
+                v.span(text, tui.Style { foreground: ui.tokens.PackedColor.hex(fg) })
+            }
+        }
+    }
+}
+
 priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c: Rose) {
-    let big = rows >= 36u64 && cols >= 60u64
+    let big = rows >= 36u64 && cols >= 70u64
     v.col(tui.Box { width: .Fill, height: .Fill, align: .Center, justify: .Center }) { mut v =>
         if big {
             v.col(tui.Box { width: .Hug, height: .Hug, background: c.surface, border: .Rounded, border_color: c.border_focus, padding: .xy(2, 2), align: .Start }) { mut v =>
-                v.row(tui.Box { width: .Hug, height: .Hug, gap: 2, align: .Start }) { mut v =>
-                    v.col(tui.Box { width: .Hug, height: .Hug, align: .Start }) { mut v =>
-                        for i in 0..8u64 {
-                            v.text(FLM_DROP_BIG[i], foreground: c.lavender)
-                        }
-                    }
-                    v.col(tui.Box { width: .Hug, height: .Hug, align: .Start }) { mut v =>
-                        for i in 0..8u64 {
-                            v.text(FLM_WORD_BIG[i], foreground: logo_row_color_big(i, c))
-                        }
-                    }
-                }
+                draw_logo(mut v, build_logo(false))
                 v.spacer(.fixed(1), .fixed(1))
                 v.rich { v =>
                     v.span("flm-harness 0.1.0", tui.Style { foreground: c.text, bold: true })
@@ -1896,25 +1854,18 @@ priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c:
             }
         } else {
             v.col(tui.Box { width: .Hug, height: .Hug, background: c.surface, border: .Rounded, border_color: c.border_focus, padding: .xy(2, 1), align: .Start }) { mut v =>
+                draw_logo(mut v, build_logo(true))
                 v.rich { v =>
-                    v.span("▄█▄ ", tui.Style { foreground: c.lavender, bold: true })
-                    v.span("flm-harness", tui.Style { foreground: c.text, bold: true })
-                    v.span(" 0.1.0", tui.Style { foreground: c.overlay })
+                    v.span("flm-harness 0.1.0", tui.Style { foreground: c.text, bold: true })
+                    v.span("  ·  Agents · Blood", tui.Style { foreground: c.overlay })
                 }
-                v.spacer(.fixed(1), .fixed(1))
-                v.text("Agents · Blood", foreground: c.subtext)
-                v.spacer(.fixed(1), .fixed(1))
-                v.divider(foreground: c.border, border: .Single)
-                v.spacer(.fixed(1), .fixed(1))
                 v.text("MENU", foreground: c.overlay, bold: true)
-                v.spacer(.fixed(1), .fixed(1))
                 menu_plain(mut v, s.menu_cursor == 0u64, "Chat", c)
                 menu_plain(mut v, s.menu_cursor == 1u64, "Models", c)
                 menu_check(mut v, s.menu_cursor == 2u64, s.policy.write, "write_file", c)
                 menu_check(mut v, s.menu_cursor == 3u64, s.policy.shell, "run_command", c)
                 menu_plain(mut v, s.menu_cursor == 4u64, "Clear transcript", c)
                 menu_plain(mut v, s.menu_cursor == 5u64, "Quit", c)
-                v.spacer(.fixed(1), .fixed(1))
                 v.text("j/k  ·  enter  ·  space  ·  q", foreground: c.overlay)
             }
         }

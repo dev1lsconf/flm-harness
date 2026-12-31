@@ -142,6 +142,18 @@ test "tui draws welcome card, header and transcript headlessly" {
     assert !app.contains("enter enviar")
 }
 
+test "tui home renders braille lockup in big and compact layouts" {
+    let state = initial_state("auto", "~/flm-harness")
+    let big = tui.TestApp.new<TuiMsg>(110u16, 40u16)
+    big.draw { mut v => draw(mut state, mut v) }
+    assert big.contains("flm-harness")
+    assert big.contains("⣿")
+    let small = tui.TestApp.new<TuiMsg>(80u16, 24u16)
+    small.draw { mut v => draw(mut state, mut v) }
+    assert small.contains("flm-harness")
+    assert small.contains("MENU")
+}
+
 test "tui home menu uses j/k, space, enter and esc like gentle-ai" {
     let state = initial_state("auto")
     let jobs = std.sync.Channel.new<Job>(8u64)

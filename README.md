@@ -26,9 +26,9 @@ Interfaz minimalista y oscura con identidad **Blood** (acento arterial `#DC1F3A`
 
 - **Un comando, un binario**: `flm` abre la TUI; `flm models`, `flm chat`, `flm agent` y `flm help`
   siguen disponibles para scripting.
-- **Intro animado Blood**: mar de sangre basado en simulación de olas viscosas sobre half-blocks,
-  gota cayendo, logo `FLM` que sangra fila por fila, drips con ondas, gloss sweep y fade del
-  tagline. Se omite con cualquier tecla o `FLM_NO_INTRO=1`.
+- **Intro ASCII Blood**: lockup braille de alta resolución (gota en halftone/dither y wordmark
+  `FLM` geométrico) que se revela con decode de ruido braille, flash, gloss sweep y una onda
+  braille animada; tagline/hint con fade. Se omite con cualquier tecla o `FLM_NO_INTRO=1`.
 - **Chat estructurado**: markdown enriquecido (H1 en pill, headings con color, listas,
   negrita/énfasis, code fences en tarjeta `┌─ lang`, diffs y tablas GFM), tool calls como tarjetas
   con badges de estado, burbuja de prompt, footer de turno, streaming con cursor y `ctrl+o` para
@@ -104,10 +104,10 @@ Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
 
 ### Flujo y pantallas
 
-![Menú principal de flm-harness con logo FLM y card de opciones](docs/assets/home.png)
+![Menú principal de flm-harness con lockup braille FLM y card de opciones](docs/assets/home.png)
 
-- **Intro** (`~3 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva): gota cayendo →
-  splash → reveal del logo `FLM` con oleadas por fila → gloss sweep + drips → tagline y hint.
+- **Intro** (`~3 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva): decode de ruido
+  braille → reveal del lockup `FLM` con flash → gloss sweep → onda braille → tagline y hint.
 - **Menu**: `j/k` o `↑/↓` navega, `enter` entra, `space` activa/desactiva `write_file` /
   `run_command`, `q` sale. Opciones: Chat, Models, write_file, run_command, Clear transcript, Quit.
 - **Chat**: `enter` envía, `↑/↓` scroll, `PgUp/PgDn` ±10 líneas, `Home`/`End` van al tope/final,
@@ -181,8 +181,8 @@ freellm.blood       cliente HTTP compatible con OpenAI: models, complete, stream
 tools.blood         schemas y dispatch de read_file/list_dir/write_file/run_command + ToolPolicy
 agent.blood         loop headless para `flm agent`
 tui_app.blood       TUI: estado, reducer, markdown renderer, draw, worker y ticker
-blood_pool.blood    simulación líquida adaptada de lolblood (MIT)
-intro.blood         renderer raw del intro (Host + Screen diff, alt-screen)
+ascii_logo.blood    lockup braille FLM: geometría, halftone/dither y paleta
+intro.blood         renderer raw del intro (decode, gloss, onda, tagline)
 *_tests.blood       tests de config, freellm, tools, agent, TUI e intro
 ```
 
@@ -195,11 +195,11 @@ cuando hay trabajo activo. El intro corre en raw antes de `tui.run` usando `term
 
 - [`docs/GUIDE.md`](docs/GUIDE.md) — guía profesional: arquitectura, configuración, protocolo del
   router, workflows de desarrollo, extensión y troubleshooting.
-- [`docs/INTRO.md`](docs/INTRO.md) — propuestas y detalles del intro ASCII/animado.
+- [`docs/INTRO.md`](docs/INTRO.md) — diseño y detalles del intro y lockup ASCII/animado.
 - [`CHANGELOG.md`](CHANGELOG.md) — historial de cambios (Keep a Changelog).
 - [`COMMITS.md`](COMMITS.md) — convención de commits con emoji y leyenda completa.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — flujo de contribución y calidad.
-- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — atribuciones (lolblood, MIT).
+- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — atribuciones (toolchain de Blood).
 - `.commandcode/skills/` — skills oficiales del proyecto para agentes.
 
 ## Notas técnicas
@@ -221,6 +221,4 @@ Versión `0.1.0` — pre-alpha, igual que Blood. Ver [`CHANGELOG.md`](CHANGELOG.
 
 - **Blood** — lenguaje, toolchain y paquetes estándar del proyecto:
   [blood-lang.org](https://blood-lang.org) · [GitHub](https://github.com/anomalyco/blood).
-- Motor líquido del intro adaptado de [`scaryrawr/lolblood`](https://github.com/scaryrawr/lolblood)
-  (bloodcat, MIT © 2026 Mike Wallio) — ver [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - Tokens de color basados en [BloodUI](https://blood-ui.com/docs/).

@@ -20,7 +20,8 @@ and structured markdown responses.
   `diff`/`patch` fences, GFM tables (`build_table`) and `▌` blockquotes.
 - `draw(mut s, mut View<TuiMsg>)` declares the layout; `span_style`, `prefix_style`, `body_style`,
   `line_bg` map semantic kinds to `tui.Style` / row background. Header/statusline use padded spans
-  (`v.badge` cannot be used inside `v.rich`).
+  (`v.badge` cannot be used inside `v.rich`). The Home lockup is rendered by `draw_logo()` from
+  `ascii_logo.blood` (`build_logo(false|true)`, big requires `cols >= 70 && rows >= 36`).
 - `handle_event` routes keys per screen; worker + ticker emit `TuiMsg` via `emit(sink, waker, ...)`.
 - `ticker_loop` sends `TuiMsg.Tick` every 80 ms; `update(.Tick)` must return `Redraw` **only** when
   busy or loading models.

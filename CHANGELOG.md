@@ -8,9 +8,10 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
-- **Intro Blood enriquecido** (`intro.blood`): gota cayendo con estela e impacto sincronizado con
-  el reveal, drips que se desprenden del wordmark y generan ondas, gloss sweep sobre `FLM`, fade
-  de tagline/hint, timeline de 90 frames (~3 s).
+- **Intro ASCII renovado** (`ascii_logo.blood`, `intro.blood`): lockup braille de alta resolución
+  (gota en halftone con dither ordenado Bayer + wordmark `FLM` geométrico) que se revela con decode
+  de ruido braille, flash, gloss sweep, onda braille animada y fade de tagline/hint; 90 frames
+  (~3 s).
 - **Chat estructurado** (`tui_app.blood`):
   - tipografía bold en prosa, listas, celdas y encabezados; H1 como pill `▌ Título` sobre
     `accent_dim` + regla `━`, H2 `▌` ámbar, H3+ `▸` / `·`;
@@ -20,7 +21,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
   - burbuja de prompt sobre `select_bg` con padding vertical; tool calls y errores como tarjetas
     redondeadas con badges de estado (`⠋ running` / `✓ done`), preview inline y `ctrl+o`;
   - footer de turno `◷ 2.7s · 908 tok · via p/m` bajo la respuesta;
-  - header y statusline con pills (`flm`, pantalla, modelo, `via`, `ON`).
+  - header y statusline con pills (`flm`, pantalla, modelo, `ON`).
 - **Chat en vivo y streaming** (`tui_app.blood`):
   - renderer markdown en vivo: headings, listas con sangría colgante, `**negrita**`, código
     inline y bloques ```` ``` ```` con gutter `│` y fondo `surface`;
@@ -38,7 +39,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
   propuestas, `CHANGELOG.md`, `COMMITS.md` (convención + leyenda de emojis), `CONTRIBUTING.md`,
   `THIRD-PARTY-NOTICES.md`.
 - **Skills oficiales del proyecto** en `.commandcode/skills/`.
-- **Screenshots**: `docs/assets/chat.png` y `docs/assets/home.png` embebidos en el README.
+- **Screenshots**: `docs/assets/chat.png`, `docs/assets/home.png` y `docs/assets/intro.png`.
 - **Scripts**: `scripts/validate-commit.sh` para validar el formato de commits.
 
 ### Changed
@@ -48,8 +49,11 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - **Documentación genérica**: requisitos de build (Blood, Clang 16+ y `lld` en `PATH`) sin rutas
   específicas de entorno; README, `CONTRIBUTING.md`, `docs/GUIDE.md` y skills actualizados.
 - **Descripción y créditos genéricos**: README y guía sin referencias a proveedores ni marcas
-  externas; créditos con **Blood** (web y GitHub), lolblood y BloodUI; configuración de ejemplo
-  neutra y profesional.
+  externas; créditos con **Blood** (web y GitHub) y BloodUI; configuración de ejemplo neutra y
+  profesional.
+- **Lockup ASCII compartido**: `ascii_logo.blood` (braille 2×4, wordmark geométrico normalizado y
+  gota halftone) alimenta el intro y el menú (60×8 / compacto 46×6); se retiraron el logo de
+  bloques anterior y `blood_pool.blood`; Home grande requiere `cols >= 70`.
 - **Render del chat**: `build_display` calcula `line_w = cols - 8`, tarjetas/edges a `line_w`,
   contenido de tool card a `body_cols - 2`, burbuja a `body_cols + 2`; spacer entre todos los
   bloques y `TranscriptEntry.meta` opcional para el footer del turno (`TurnDone` guarda duración,
@@ -85,8 +89,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - Loop de agente headless con `read_file`, `list_dir`, `write_file`, `run_command` y
   `ToolPolicy` (write/shell OFF por defecto).
 - TUI full-screen con flujo Menu/Models/Chat (`j/k`, `space`, `enter`, `esc`), modal de inicio con
-  gota + `FLM`, paleta BloodUI zinc + acento Blood `#DC1F3A`, composer redondeado, statusline
-  sobria, conversación `❯`/`⏺` con tool calls colapsables y `ctrl+o`.
-- Intro animado con mar de sangre (simulación adaptada de `scaryrawr/lolblood`, MIT) y reveal del
-  logo `FLM`; skippable con tecla o `FLM_NO_INTRO=1`.
+  lockup braille `FLM`, paleta BloodUI zinc + acento Blood `#DC1F3A`, composer redondeado,
+  statusline sobria, conversación `❯`/`⏺` con tool calls colapsables y `ctrl+o`.
+- Intro animado ASCII con lockup braille `FLM` y reveal; skippable con tecla o `FLM_NO_INTRO=1`.
 - Suite de tests offline (config, freellm, tools, agent, TUI, intro) y `blood lint` limpio.

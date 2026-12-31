@@ -1,67 +1,54 @@
 namespace flm_harness
 
-test "blood pool ripples and shades within the blood ramp" {
-    let liq = Liquid.new(8u64, 16u64)
-    let center: u64 = liq.at(8u64, 8u64)
-    assert liq.height[center] == 0.0
-    liq.splash(8.5, 8.5, 0.2, 2.0)
-    assert liq.vel[center] > 0.0
-    liq.step()
-    assert liq.height[center] > 0.0
-    liq.ambient()
-    liq.step()
-    assert liq.tick == 2u64
-    let out: Vec<u8> = Vec.new()
-    liq.shade_indices(mut out)
-    assert out.len() == 16u64 * 8u64 * 2u64
-    let lo: u8 = 255u8
-    let hi: u8 = 0u8
-    for i in 0..out.len() {
-        let v: u8 = out[i]
-        if v < lo {
-            lo = v
-        }
-        if v > hi {
-            hi = v
+test "ascii logo builds braille lockup with drop and wordmark" {
+    let art = build_logo(false)
+    assert art.w == LOGO_W
+    assert art.h == LOGO_H
+    assert art.cells.len() == LOGO_W * LOGO_H
+    let visible: u64 = 0u64
+    let drop: u64 = 0u64
+    let word: u64 = 0u64
+    for i in 0..art.cells.len() {
+        let c = art.cells[i]
+        if c.cp >= 0x2800u32 && c.cp <= 0x28FFu32 {
+            visible += 1u64
+            if c.kind == 1u8 {
+                drop += 1u64
+            }
+            if c.kind == 2u8 {
+                word += 1u64
+            }
         }
     }
-    assert hi.to_u64() < liq.ramp.len()
-    assert hi > lo
+    assert visible > 100u64
+    assert drop > 10u64
+    assert word > 40u64
+    assert word > drop
+    let compact = build_logo(true)
+    assert compact.w == COMPACT_W
+    assert compact.h == COMPACT_H
+    assert compact.cells.len() == COMPACT_W * COMPACT_H
 }
 
-test "blood pool drips fire after the initial tick window" {
-    let liq = Liquid.new(6u64, 12u64)
-    assert liq.next_drip == 40u64
-    for _f in 0..45u64 {
-        liq.ambient()
-        liq.step()
-    }
-    assert liq.tick == 45u64
-    assert liq.next_drip > 40u64
+test "ascii logo color mixing and hashing" {
+    assert mix_rgb(0x102030u32, 0x102030u32, 0.5) == 0x102030u32
+    assert mix_rgb(0x000000u32, 0xFFFFFFu32, 0.0) == 0x000000u32
+    assert mix_rgb(0x000000u32, 0xFFFFFFu32, 1.0) == 0xFFFFFFu32
+    let h1: f64 = hash01(3u64, 7u64)
+    let h2: f64 = hash01(3u64, 7u64)
+    assert h1 == h2
+    assert h1 >= 0.0 && h1 < 1.0
+    assert noise_pattern(1u64, 2u64, 10u64, 0.3) != 0u32
+    assert wave_glyph(4u64, 30u64) <= 0xFFu32
 }
 
-test "intro blend and drip schedule stay within bounds" {
-    assert blend_rgb(0x000000u32, 0xFFFFFFu32, 1u64, 2u64) == 0x7F7F7Fu32
-    assert blend_rgb(0x102030u32, 0x102030u32, 5u64, 8u64) == 0x102030u32
-    for i in 0..DRIP_COUNT {
-        assert DRIP_COL[i] < LOGO_W
-        assert DRIP_SPAWN[i] < TOTAL_FRAMES
-    }
-    assert LOGO_START + (LOGO_H - 1u64) * LOGO_ROW_STEP < TOTAL_FRAMES
-    assert TAGLINE_FRAME < TOTAL_FRAMES
-}
-
-test "intro logo masks fit their 38 and 8 bit widths" {
-    for i in 0..8u64 {
-        let w: u64 = WORD_MASK[i]
-        assert w != 0u64
-        assert (w >> 38u64) == 0u64
-        let d: u64 = DROP_MASK[i]
-        assert d != 0u64
-        assert (d >> 8u64) == 0u64
-    }
-    assert (WORD_MASK[0] & 0x3FFu64) == 0x3FFu64
-    assert (DROP_MASK[7] & 0x18u64) == 0x18u64
-    assert DROP_COLORS.len() == 8u64
-    assert WORD_COLORS.len() == 8u64
+test "intro timeline stays within bounds" {
+    assert REVEAL_START < REVEAL_END
+    assert REVEAL_END <= TOTAL_FRAMES
+    assert GLOSS_START < GLOSS_END && GLOSS_END <= TOTAL_FRAMES
+    assert TAGLINE_FRAME > REVEAL_START
+    assert HINT_FRAME > TAGLINE_FRAME
+    assert HINT_FRAME < TOTAL_FRAMES
+    assert LOGO_W == 60u64 && LOGO_H == 8u64
+    assert COMPACT_W < LOGO_W && COMPACT_H < LOGO_H
 }

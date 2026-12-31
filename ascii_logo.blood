@@ -1,0 +1,299 @@
+namespace flm_harness
+
+pub const LOGO_W: u64 = 60
+pub const LOGO_H: u64 = 8
+pub const COMPACT_W: u64 = 46
+pub const COMPACT_H: u64 = 6
+
+pub const BASE_RGB: u32 = 0x09090B
+pub const DROP_DEEP: u32 = 0x2A070E
+pub const DROP_DIM: u32 = 0x8F1024
+pub const WAVE_DARK: u32 = 0x7A1522
+pub const FLASH_RGB: u32 = 0xFFF1F2
+
+@derive(Copy)
+pub struct LogoCell {
+    pub cp: u32
+    pub fg: u32
+    pub kind: u8
+    pub col: u64
+    pub row: u64
+    pub rank: u64
+    pub lum: u64
+}
+
+pub struct LogoArt {
+    pub w: u64
+    pub h: u64
+    pub cells: Vec<LogoCell>
+}
+
+pub fn LogoArt.at(a: LogoArt, col: u64, row: u64) -> LogoCell {
+    a.cells[row * a.w + col]
+}
+
+const DROP_RAMP: [u32; 8] = [
+    0x5E0A17u32, 0x8F1024u32, 0xB5122Cu32, 0xDC1F3Au32,
+    0xFF4057u32, 0xFF7A8Au32, 0xFFB3BCu32, 0xFFE4E7u32,
+]
+
+const WORD_RAMP: [u32; 8] = [
+    0xFAFAFAu32, 0xFAFAFAu32, 0xF4D9DBu32, 0xEDB3B8u32,
+    0xE47E88u32, 0xD94E60u32, 0xDC1F3Au32, 0xB5122Cu32,
+]
+
+const BAYER4: [u8; 16] = [
+    0u8, 8u8, 2u8, 10u8,
+    12u8, 4u8, 14u8, 6u8,
+    3u8, 11u8, 1u8, 9u8,
+    15u8, 7u8, 13u8, 5u8,
+]
+
+const DOT_BITS: [u32; 8] = [
+    0x01u32, 0x08u32,
+    0x02u32, 0x10u32,
+    0x04u32, 0x20u32,
+    0x40u32, 0x80u32,
+]
+
+const WORD_STROKE: f64 = 3.8
+
+pub fn dot_bit(sx: u64, sy: u64) -> u32 {
+    DOT_BITS[sy * 2u64 + sx]
+}
+
+pub fn bayer_threshold(x: u64, y: u64) -> f64 {
+    let idx: u64 = (y % 4u64) * 4u64 + (x % 4u64)
+    (BAYER4[idx].to_f64() + 0.5) / 16.0
+}
+
+pub fn hash01(x: u64, y: u64) -> f64 {
+    let a: u64 = std.u64.wrapping_mul(std.u64.wrapping_add(x, 0x9E3779B97F4A7C15u64), 0xBF58476D1CE4E5B9u64)
+    let b: u64 = std.u64.wrapping_mul(std.u64.wrapping_add(y, 0x94D049BB133111EBu64), 0xD6E8FEB86659FD93u64)
+    let z0: u64 = a ^ std.u64.rotate_left(b, 29u64)
+    let z1: u64 = z0 ^ (z0 >> 31u64)
+    let z2: u64 = std.u64.wrapping_mul(z1, 0x94D049BB133111EBu64)
+    let z3: u64 = z2 ^ (z2 >> 29u64)
+    (z3 & 0xFFFFFu64).to_f64() / 1048575.0
+}
+
+pub fn mix_rgb(a: u32, b: u32, t: f64) -> u32 {
+    let tt: f64 = std.f64.clamp(t, 0.0, 1.0)
+    let ar: f64 = ((a >> 16u32) & 0xFFu32).to_f64()
+    let ag: f64 = ((a >> 8u32) & 0xFFu32).to_f64()
+    let ab: f64 = (a & 0xFFu32).to_f64()
+    let br: f64 = ((b >> 16u32) & 0xFFu32).to_f64()
+    let bg: f64 = ((b >> 8u32) & 0xFFu32).to_f64()
+    let bb: f64 = (b & 0xFFu32).to_f64()
+    let r: u32 = std.f64.floor(ar + (br - ar) * tt + 0.5).to_u32()
+    let g: u32 = std.f64.floor(ag + (bg - ag) * tt + 0.5).to_u32()
+    let bl: u32 = std.f64.floor(ab + (bb - ab) * tt + 0.5).to_u32()
+    (r << 16u32) | (g << 8u32) | bl
+}
+
+priv fn ramp_colors(colors: [u32; 8], t: f64) -> u32 {
+    let tt: f64 = std.f64.clamp(t, 0.0, 1.0) * 7.0
+    let i: u64 = std.f64.floor(tt).to_u64()
+    if i >= 7u64 {
+        return colors[7]
+    }
+    mix_rgb(colors[i], colors[i + 1u64], tt - i.to_f64())
+}
+
+priv fn in_range(x: f64, y: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> bool {
+    x >= x0 && x < x1 && y >= y0 && y < y1
+}
+
+priv fn seg_dist(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let vx: f64 = bx - ax
+    let vy: f64 = by - ay
+    let wx: f64 = px - ax
+    let wy: f64 = py - ay
+    let t: f64 = std.f64.clamp((wx * vx + wy * vy) / (vx * vx + vy * vy), 0.0, 1.0)
+    let dx: f64 = px - (ax + vx * t)
+    let dy: f64 = py - (ay + vy * t)
+    std.f64.sqrt(dx * dx + dy * dy)
+}
+
+priv fn word_shape(x: f64, y: f64) -> bool {
+    if in_range(x, y, 4.0, 4.0 + WORD_STROKE, 2.5, 29.5) {
+        return true
+    }
+    if in_range(x, y, 4.0, 24.0, 2.5, 2.5 + WORD_STROKE) {
+        return true
+    }
+    if in_range(x, y, 4.0, 18.5, 14.0, 14.0 + WORD_STROKE) {
+        return true
+    }
+    if in_range(x, y, 32.0, 32.0 + WORD_STROKE, 2.5, 29.5) {
+        return true
+    }
+    if in_range(x, y, 32.0, 52.0, 29.5 - WORD_STROKE, 29.5) {
+        return true
+    }
+    if in_range(x, y, 60.0, 60.0 + WORD_STROKE, 2.5, 29.5) {
+        return true
+    }
+    if in_range(x, y, 90.0 - WORD_STROKE, 90.0, 2.5, 29.5) {
+        return true
+    }
+    let d1: f64 = seg_dist(x, y, 61.9, 3.6, 75.0, 21.6)
+    let d2: f64 = seg_dist(x, y, 88.1, 3.6, 75.0, 21.6)
+    d1 < 1.95 || d2 < 1.95
+}
+
+priv fn drop_field(x: f64, y: f64) -> Option<f64> {
+    let dx: f64 = x - 10.0
+    let bulb_cy: f64 = 20.0
+    let radius: f64 = 8.3
+    let tip_y: f64 = 1.0
+    let in_bulb: bool = dx * dx + (y - bulb_cy) * (y - bulb_cy) <= radius * radius
+    let in_cone: bool = if y >= tip_y && y <= bulb_cy {
+        let t: f64 = (y - tip_y) / (bulb_cy - tip_y)
+        let half: f64 = radius * std.f64.pow(t, 1.25)
+        std.f64.abs(dx) <= half
+    } else {
+        false
+    }
+    if !in_bulb && !in_cone {
+        return .None
+    }
+    let hx: f64 = dx + 2.6
+    let hy: f64 = y - 14.0
+    let hi: f64 = std.f64.exp(0.0 - (hx * hx * 0.045 + hy * hy * 0.022))
+    let shade: f64 = 0.40 + 0.50 * hi + 0.16 * (1.0 - y / 32.0) - 0.10 * std.f64.clamp(dx / 9.0, -1.0, 1.0)
+    .Some(std.f64.clamp(shade, 0.08, 1.0))
+}
+
+priv fn reveal_rank(col: u64, row: u64, w: u64) -> u64 {
+    let span: f64 = if w > 1u64 { (w - 1u64).to_f64() } else { 1.0 }
+    let r: f64 = 0.58 * (col.to_f64() / span) + 0.42 * hash01(col + 11u64, row + 7u64)
+    (std.f64.clamp(r, 0.0, 1.0) * 1000.0 + 0.5).to_u64()
+}
+
+priv fn blank_cell(col: u64, row: u64) -> LogoCell {
+    LogoCell { cp: 0u32, fg: BASE_RGB, kind: 0u8, col, row, rank: reveal_rank(col, row, 1u64), lum: 0u64 }
+}
+
+pub fn build_logo(compact: bool) -> LogoArt {
+    let word_cols: u64 = if compact { 36u64 } else { 48u64 }
+    let word_rows: u64 = if compact { 6u64 } else { 8u64 }
+    let drop_cols: u64 = if compact { 8u64 } else { 10u64 }
+    let gap: u64 = 2u64
+    let w: u64 = drop_cols + gap + word_cols
+    let h: u64 = word_rows
+    let cells: Vec<LogoCell> = Vec.with_capacity(w * h)
+    let drop_sw: u64 = drop_cols * 2u64
+    let drop_sh: u64 = word_rows * 4u64
+    let word_sw: u64 = word_cols * 2u64
+    let word_sh: u64 = word_rows * 4u64
+    for row in 0..h {
+        for col in 0..w {
+            if col < drop_cols {
+                let pat: u32 = 0u32
+                let sum: f64 = 0.0
+                let n: u64 = 0u64
+                for sy in 0..4u64 {
+                    for sx in 0..2u64 {
+                        let gx: u64 = col * 2u64 + sx
+                        let gy: u64 = row * 4u64 + sy
+                        let x: f64 = (gx.to_f64() + 0.5) / drop_sw.to_f64() * 20.0
+                        let y: f64 = (gy.to_f64() + 0.5) / drop_sh.to_f64() * 32.0
+                        match drop_field(x, y) {
+                            .Some(field) => {
+                                sum += field
+                                n += 1u64
+                                let level: f64 = std.f64.clamp((field - 0.06) / 0.88, 0.0, 1.0)
+                                if level > bayer_threshold(gx, gy) {
+                                    pat |= dot_bit(sx, sy)
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+                if pat != 0u32 && n > 0u64 {
+                    let lum: f64 = sum / n.to_f64()
+                    let fg: u32 = ramp_colors(DROP_RAMP, 0.16 + lum * 0.86)
+                    cells.push(LogoCell {
+                        cp: 0x2800u32 + pat
+                        fg
+                        kind: 1u8
+                        col
+                        row
+                        rank: reveal_rank(col, row, w)
+                        lum: (std.f64.clamp(lum, 0.0, 1.0) * 1000.0 + 0.5).to_u64()
+                    })
+                } else {
+                    cells.push(blank_cell(col, row))
+                }
+            } else if col >= drop_cols + gap {
+                let wc: u64 = col - drop_cols - gap
+                let pat: u32 = 0u32
+                for sy in 0..4u64 {
+                    for sx in 0..2u64 {
+                        let gx: u64 = wc * 2u64 + sx
+                        let gy: u64 = row * 4u64 + sy
+                        let x: f64 = (gx.to_f64() + 0.5) / word_sw.to_f64() * 96.0
+                        let y: f64 = (gy.to_f64() + 0.5) / word_sh.to_f64() * 32.0
+                        if word_shape(x, y) {
+                            pat |= dot_bit(sx, sy)
+                        }
+                    }
+                }
+                if pat != 0u32 {
+                    let t: f64 = (row.to_f64() + 0.5) / word_rows.to_f64()
+                    let fg: u32 = ramp_colors(WORD_RAMP, std.f64.pow(t, 1.12))
+                    cells.push(LogoCell {
+                        cp: 0x2800u32 + pat
+                        fg
+                        kind: 2u8
+                        col
+                        row
+                        rank: reveal_rank(col, row, w)
+                        lum: ((1.0 - t) * 1000.0 + 0.5).to_u64()
+                    })
+                } else {
+                    cells.push(blank_cell(col, row))
+                }
+            } else {
+                cells.push(blank_cell(col, row))
+            }
+        }
+    }
+    LogoArt { w, h, cells }
+}
+
+pub fn noise_pattern(col: u64, row: u64, frame: u64, density: f64) -> u32 {
+    let pat: u32 = 0u32
+    let bucket: u64 = frame / 3u64
+    for sy in 0..4u64 {
+        for sx in 0..2u64 {
+            let h: f64 = hash01(col * 2u64 + sx + 53u64, row * 4u64 + sy + 97u64 + bucket * 131u64)
+            if h < density {
+                pat |= dot_bit(sx, sy)
+            }
+        }
+    }
+    if pat == 0u32 {
+        return 1u32
+    }
+    pat
+}
+
+pub fn wave_glyph(cell_col: u64, frame: u64) -> u32 {
+    let pat: u32 = 0u32
+    let ff: f64 = frame.to_f64()
+    for sy in 0..4u64 {
+        for sx in 0..2u64 {
+            let x: u64 = cell_col * 2u64 + sx
+            let wave: f64 = 0.5 + 0.5 * std.f64.sin(x.to_f64() * 0.16 - ff * 0.07) * std.f64.sin(x.to_f64() * 0.07 + ff * 0.045)
+            let band: f64 = 1.0 - std.f64.abs(sy.to_f64() - (1.2 + wave * 1.6)) / 1.9
+            let level: f64 = std.f64.clamp(band, 0.0, 1.0)
+            if level > bayer_threshold(x, sy + frame) {
+                pat |= dot_bit(sx, sy)
+            }
+        }
+    }
+    pat
+}

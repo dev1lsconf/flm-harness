@@ -1,59 +1,16 @@
 namespace flm_harness
 
-const LOGO_START: u64 = 6
-const LOGO_ROW_STEP: u64 = 3
-const TAGLINE_FRAME: u64 = 30
-const TOTAL_FRAMES: u64 = 90
-const FRAME_NS: u64 = 33_000_000
+pub const TOTAL_FRAMES: u64 = 90
+pub const REVEAL_START: u64 = 4
+pub const REVEAL_END: u64 = 52
+pub const GLOSS_START: u64 = 36
+pub const GLOSS_END: u64 = 62
+pub const TAGLINE_FRAME: u64 = 54
+pub const HINT_FRAME: u64 = 62
+pub const FRAME_NS: u64 = 33_000_000
 
-const WORD_W: u64 = 38
-const DROP_W: u64 = 8
-const LOGO_H: u64 = 8
-const LOGO_W: u64 = 48
-
-const BASE: u32 = 0x09090B
 const TAGLINE_COLOR: u32 = 0xA1A1AA
 const HINT_COLOR: u32 = 0x71717A
-
-const DRIP_COUNT: u64 = 6
-const DRIP_SPAWN: [u64; 6] = [31u64, 38u64, 45u64, 52u64, 59u64, 66u64]
-const DRIP_COL: [u64; 6] = [4u64, 16u64, 26u64, 30u64, 36u64, 46u64]
-
-priv fn blend_rgb(a: u32, b: u32, t: u64, denom: u64) -> u32 {
-    let d: u64 = if denom == 0u64 { 1u64 } else { denom }
-    let tt: u64 = if t > d { d } else { t }
-    let ar: u64 = ((a >> 16u32) & 0xFFu32).to_u64()
-    let ag: u64 = ((a >> 8u32) & 0xFFu32).to_u64()
-    let ab: u64 = (a & 0xFFu32).to_u64()
-    let br: u64 = ((b >> 16u32) & 0xFFu32).to_u64()
-    let bg: u64 = ((b >> 8u32) & 0xFFu32).to_u64()
-    let bb: u64 = (b & 0xFFu32).to_u64()
-    let r: u32 = ((ar * (d - tt) + br * tt) / d).to_u32()
-    let g: u32 = ((ag * (d - tt) + bg * tt) / d).to_u32()
-    let bl: u32 = ((ab * (d - tt) + bb * tt) / d).to_u32()
-    (r << 16u32) | (g << 8u32) | bl
-}
-
-const DROP_MASK: [u64; 8] = [0x3Cu64, 0x7Eu64, 0xFFu64, 0xFFu64, 0xFFu64, 0x7Eu64, 0x3Cu64, 0x18u64]
-
-const WORD_MASK: [u64; 8] = [
-    0x381C0063FFu64,
-    0x3C3C0063FFu64,
-    0x3E7C006003u64,
-    0x33CC006003u64,
-    0x318C0060FFu64,
-    0x300C0060FFu64,
-    0x300C7FE003u64,
-    0x300C7FE003u64,
-]
-
-const DROP_COLORS: [u32; 8] = [
-    0xFFE4E7u32, 0xFFB3BCu32, 0xFF7A8Au32, 0xFF4057u32, 0xDC1F3Au32, 0xC21832u32, 0x8F1024u32, 0x5E0A17u32,
-]
-
-const WORD_COLORS: [u32; 8] = [
-    0xFAFAFAu32, 0xFAFAFAu32, 0xF4D9DBu32, 0xEDB3B8u32, 0xE47E88u32, 0xD94E60u32, 0xDC1F3Au32, 0xB5122Cu32,
-]
 
 priv fn text_cols(s: str) -> u64 {
     let n: u64 = 0u64
@@ -83,6 +40,48 @@ priv fn skip_requested() -> bool needs { std.sys.Env } {
     }
 }
 
+priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cell: LogoCell, frame: u64) {
+    if cell.cp == 0u32 {
+        return
+    }
+    let t_lock: f64 = REVEAL_START.to_f64() + (cell.rank.to_f64() / 1000.0) * (REVEAL_END - REVEAL_START).to_f64()
+    let ff: f64 = frame.to_f64()
+    if ff < t_lock {
+        if frame >= 2u64 {
+            let denom: f64 = if t_lock > 2.0 { t_lock - 2.0 } else { 1.0 }
+            let p: f64 = std.f64.clamp((ff - 2.0) / denom, 0.0, 1.0)
+            let density: f64 = 0.10 + 0.42 * p
+            let pat: u32 = noise_pattern(cell.col, cell.row, frame, density)
+            let color: u32 = mix_rgb(DROP_DEEP, DROP_DIM, p)
+            paint_cell(mut g, ox + cell.col, oy + cell.row, 0x2800u32 + pat, color, BASE_RGB)
+        }
+        return
+    }
+    let color: u32 = cell.fg
+    let c1: u32 = if cell.kind == 1u8 && frame > 58u64 {
+        let pulse: f64 = 0.5 + 0.5 * std.f64.sin((frame - 58u64).to_f64() * 0.15)
+        mix_rgb(color, 0xFFFFFFu32, 0.05 + 0.10 * pulse)
+    } else {
+        color
+    }
+    let dt: f64 = ff - t_lock
+    let c2: u32 = if dt < 8.0 {
+        mix_rgb(c1, FLASH_RGB, (1.0 - dt / 8.0) * 0.65)
+    } else {
+        c1
+    }
+    let c3: u32 = if frame >= GLOSS_START && frame <= GLOSS_END {
+        let gp: f64 = ((frame - GLOSS_START).to_f64() / (GLOSS_END - GLOSS_START).to_f64()) * (lock_w + 8u64).to_f64() - 4.0
+        let pos: f64 = cell.col.to_f64() + (cell.row.to_f64() - 3.5) * 0.55
+        let dist: f64 = std.f64.abs(pos - gp)
+        let gloss: f64 = std.f64.exp(0.0 - dist * dist / 5.0) * 0.72
+        mix_rgb(c2, 0xFFFFFFu32, gloss)
+    } else {
+        c2
+    }
+    paint_cell(mut g, ox + cell.col, oy + cell.row, cell.cp, c3, BASE_RGB)
+}
+
 pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
     if skip_requested() {
         return
@@ -100,160 +99,75 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
     let size = h.size()
     let cols: u64 = size.ws_col.to_u64()
     let rows: u64 = size.ws_row.to_u64()
-    if cols < 40u64 || rows < 10u64 {
+    let use_big: bool = cols >= LOGO_W + 4u64 && rows >= LOGO_H + 7u64
+    let use_compact: bool = cols >= COMPACT_W + 2u64 && rows >= COMPACT_H + 6u64
+    if !use_big && !use_compact {
         let _ = terminal.Host.close(move h)
         return
     }
-    let pool_rows: u64 = if rows > 6u64 { rows - 4u64 } else { rows }
-    let big: bool = cols >= 52u64 && pool_rows >= 10u64
-    let pool_cols: u64 = cols
-    let liquid = Liquid.new(pool_rows, pool_cols)
-    let indices: Vec<u8> = Vec.with_capacity(pool_cols * pool_rows * 2u64)
+    let art = build_logo(!use_big)
+    let ox: u64 = (cols - art.w) / 2u64
+    let oy: u64 = if rows > art.h + 5u64 { (rows - art.h - 5u64) / 2u64 } else { 0u64 }
     let scr = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, cols.to_u16(), rows.to_u16())
-    let drop_x: u64 = if big { (cols - LOGO_W) / 2u64 } else { 0u64 }
-    let word_x: u64 = drop_x + DROP_W + 2u64
-    let base_y: u64 = if big { (pool_rows - LOGO_H) / 2u64 } else { 0u64 }
     let tagline = "flm-harness 0.1.0  ·  Agents · Blood"
     let hint = "any key to skip"
     let rev: u64 = 0u64
     let buf: [u8; 256] = [0; 256]
-    let bottom_row: u64 = if pool_rows > 0u64 { pool_rows - 1u64 } else { 0u64 }
-    let drip_start: u64 = base_y + LOGO_H
-    let drip_fall: u64 = if bottom_row > drip_start { bottom_row - drip_start } else { 0u64 }
     for frame in 0..TOTAL_FRAMES {
-        liquid.ambient()
-        if !big && frame == 0u64 {
-            liquid.splash(pool_cols.to_f64() / 2.0, pool_rows.to_f64(), 0.11, 4.5)
-        }
-        if big && frame == LOGO_START {
-            liquid.splash(pool_cols.to_f64() / 2.0, base_y.to_f64() * 2.0, 0.17, 5.0)
-        }
-        if frame == 1u64 {
-            liquid.splash(pool_cols.to_f64() * 0.22, pool_rows.to_f64() * 0.7, 0.06, 3.0)
-            liquid.splash(pool_cols.to_f64() * 0.78, pool_rows.to_f64() * 1.1, 0.06, 3.0)
-        }
-        if frame == 44u64 {
-            liquid.splash(pool_cols.to_f64() * 0.5, pool_rows.to_f64(), 0.06, 4.2)
-        }
-        if frame == 58u64 {
-            liquid.splash(pool_cols.to_f64() * 0.26, pool_rows.to_f64() * 0.8, 0.04, 2.8)
-            liquid.splash(pool_cols.to_f64() * 0.74, pool_rows.to_f64() * 1.1, 0.04, 2.8)
-        }
-        if big && drip_fall > 0u64 {
-            for d in 0..DRIP_COUNT {
-                if frame == DRIP_SPAWN[d] + drip_fall {
-                    liquid.splash((drop_x + DRIP_COL[d]).to_f64(), bottom_row.to_f64() * 2.0 + 1.0, 0.045, 2.0)
-                }
-            }
-        }
-        if big && frame >= LOGO_START {
-            let rel: u64 = frame - LOGO_START
-            if rel % LOGO_ROW_STEP == 0u64 {
-                let row_i: u64 = rel / LOGO_ROW_STEP
-                if row_i < LOGO_H {
-                    let py: f64 = ((base_y + row_i) * 2u64).to_f64() + 1.0
-                    liquid.splash((drop_x + 4u64).to_f64(), py, 0.045, 2.2)
-                    liquid.splash((word_x + 8u64).to_f64(), py, 0.05, 2.4)
-                    liquid.splash((word_x + WORD_W - 8u64).to_f64(), py, 0.05, 2.4)
-                }
-            }
-        }
-        liquid.step()
-        liquid.shade_indices(mut indices)
-        let prelude_row: u64 = if big && base_y >= 6u64 && frame < LOGO_START { base_y - 6u64 + frame } else { 9999u64 }
-        for y in 0..pool_rows {
-            for col in 0..pool_cols {
-                let top: u64 = indices[(y * 2u64) * pool_cols + col].to_u64()
-                let bot: u64 = indices[(y * 2u64 + 1u64) * pool_cols + col].to_u64()
-                let top_rgb: u32 = liquid.ramp[top]
-                let bot_rgb: u32 = liquid.ramp[bot]
-                let logo = 0u32
-                let fg: u32 = top_rgb
-                if big && y >= base_y && y < base_y + LOGO_H {
-                    let i: u64 = y - base_y
-                    if frame >= LOGO_START + i * LOGO_ROW_STEP {
-                        if col >= drop_x && col < drop_x + DROP_W {
-                            if ((DROP_MASK[i] >> (col - drop_x)) & 1u64) != 0u64 {
-                                logo = 1u32
-                                fg = DROP_COLORS[i]
-                            }
-                        } else if col >= word_x && col < word_x + WORD_W {
-                            if ((WORD_MASK[i] >> (col - word_x)) & 1u64) != 0u64 {
-                                logo = 2u32
-                                fg = WORD_COLORS[i]
-                                if frame >= 30u64 && frame <= 52u64 {
-                                    let sweep: u64 = (frame - 30u64) * 2u64
-                                    let jj: u64 = col - word_x
-                                    if jj >= sweep && jj < sweep + 3u64 {
-                                        fg = blend_rgb(fg, 0xFFFFFFu32, 55u64, 100u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                let glyph: u32 = 0x2580u32
-                let bg_rgb: u32 = bot_rgb
-                let paint_fg: u32 = fg
-                if logo != 0u32 {
-                    glyph = 0x2588u32
-                } else if big && prelude_row < pool_rows && col == pool_cols / 2u64 {
-                    if y == prelude_row {
-                        glyph = 0x2588u32
-                        paint_fg = 0xFF7A8Au32
-                    } else if y + 1u64 == prelude_row {
-                        glyph = 0x2584u32
-                        paint_fg = 0xFF4057u32
-                    }
-                } else if big && drip_fall > 0u64 && y >= drip_start {
-                    for d in 0..DRIP_COUNT {
-                        if frame >= DRIP_SPAWN[d] && frame < DRIP_SPAWN[d] + drip_fall {
-                            let rr: u64 = drip_start + (frame - DRIP_SPAWN[d])
-                            if y == rr && col == drop_x + DRIP_COL[d] {
-                                glyph = 0x2584u32
-                                paint_fg = 0xFF4057u32
-                            }
-                        }
-                    }
-                }
-                paint_cell(mut scr.grid, col, y, glyph, paint_fg, bg_rgb)
-            }
-        }
-        let strip_start: u64 = pool_rows
-        for y in strip_start..rows {
+        for y in 0..rows {
             for col in 0..cols {
-                paint_cell(mut scr.grid, col, y, 0x20u32, 0xFAFAFAu32, BASE)
+                paint_cell(mut scr.grid, col, y, 0x20u32, BASE_RGB, BASE_RGB)
+            }
+        }
+        for i in 0..art.cells.len() {
+            let cell = art.cells[i]
+            paint_logo_cell(mut scr.grid, ox, oy, art.w, cell, frame)
+        }
+        let wave_fade: f64 = if frame > 22u64 {
+            std.f64.clamp((frame - 22u64).to_f64() / 18.0, 0.0, 1.0)
+        } else {
+            0.0
+        }
+        let rule_y: u64 = oy + art.h + 1u64
+        if wave_fade > 0.0 && rule_y < rows {
+            let wave_rgb: u32 = mix_rgb(BASE_RGB, WAVE_DARK, wave_fade)
+            for cx in 0..art.w {
+                let pat: u32 = wave_glyph(cx, frame)
+                if pat != 0u32 {
+                    paint_cell(mut scr.grid, ox + cx, rule_y, 0x2800u32 + pat, wave_rgb, BASE_RGB)
+                }
             }
         }
         if frame >= TAGLINE_FRAME {
-            let fade_n: u64 = if frame - TAGLINE_FRAME > 8u64 { 8u64 } else { frame - TAGLINE_FRAME }
-            let tag_rgb: u32 = blend_rgb(0x3F3F46u32, TAGLINE_COLOR, fade_n, 8u64)
+            let f: f64 = std.f64.clamp((frame - TAGLINE_FRAME).to_f64() / 8.0, 0.0, 1.0)
+            let tag_rgb: u32 = mix_rgb(0x3F3F46u32, TAGLINE_COLOR, f)
             let tw: u64 = text_cols(tagline)
-            if cols >= tw {
+            let ty: u64 = oy + art.h + 3u64
+            if cols >= tw && ty < rows {
                 let tx: u64 = (cols - tw) / 2u64
                 let _ = terminal.put_str(
                     mut scr.grid,
                     tx,
-                    pool_rows + 1u64,
+                    ty,
                     tagline,
-                    terminal.style_fg_bg(terminal.hex_color(tag_rgb), terminal.hex_color(BASE)),
+                    terminal.style_fg_bg(terminal.hex_color(tag_rgb), terminal.hex_color(BASE_RGB)),
                 )
             }
-            let hint_frame: u64 = TAGLINE_FRAME + 6u64
-            if frame >= hint_frame {
-                let hf: u64 = if frame - hint_frame > 8u64 { 8u64 } else { frame - hint_frame }
-                let hint_rgb: u32 = blend_rgb(0x27272Au32, HINT_COLOR, hf, 8u64)
-                let hw: u64 = text_cols(hint)
-                if cols >= hw && rows >= pool_rows + 3u64 {
-                    let hx: u64 = (cols - hw) / 2u64
-                    let _ = terminal.put_str(
-                        mut scr.grid,
-                        hx,
-                        pool_rows + 2u64,
-                        hint,
-                        terminal.style_fg_bg(terminal.hex_color(hint_rgb), terminal.hex_color(BASE)),
-                    )
-                }
+        }
+        if frame >= HINT_FRAME {
+            let f: f64 = std.f64.clamp((frame - HINT_FRAME).to_f64() / 8.0, 0.0, 1.0)
+            let hint_rgb: u32 = mix_rgb(0x27272Au32, HINT_COLOR, f)
+            let hw: u64 = text_cols(hint)
+            let hy: u64 = oy + art.h + 5u64
+            if cols >= hw && hy < rows {
+                let hx: u64 = (cols - hw) / 2u64
+                let _ = terminal.put_str(
+                    mut scr.grid,
+                    hx,
+                    hy,
+                    hint,
+                    terminal.style_fg_bg(terminal.hex_color(hint_rgb), terminal.hex_color(BASE_RGB)),
+                )
             }
         }
         let bytes: u64 = terminal.Screen.present(mut scr, rev)
