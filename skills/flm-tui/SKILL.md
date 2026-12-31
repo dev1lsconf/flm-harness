@@ -1,6 +1,6 @@
 ---
 name: flm-tui
-description: Modify or extend the flm-harness terminal UI in Blood — screens, modal, Models picker, statusline, markdown chat rendering, layout, colors, ticker animations and keys. Use when editing tui_app.blood or tui_tests.blood, adding TuiMsg/actions/screens, or fixing UI layout and styling.
+description: Modify or extend the flm-harness terminal UI in Blood — screens, Home layout, Models picker, statusline, markdown chat rendering, layout, colors, ticker animations and keys. Use when editing tui_app.blood, home_layout.blood or tui_tests.blood, adding TuiMsg/actions/screens, or fixing UI layout and styling.
 ---
 
 # flm-tui — official UI skill
@@ -20,10 +20,14 @@ and structured markdown responses.
   `diff`/`patch` fences, GFM tables (`build_table`) and `▌` blockquotes.
 - `draw(mut s, mut View<TuiMsg>)` declares the layout; `span_style`, `prefix_style`, `body_style`,
   `line_bg` map semantic kinds to `tui.Style` / row background. Header/statusline use padded spans
-  (`v.badge` cannot be used inside `v.rich`). The Home lockup is rendered by `draw_logo()` from
-  `ascii_logo.blood` (`build_logo(false|true)` / `build_logo_large()`; large needs
-  `rows >= 40 && cols >= 86`, standard `rows >= 36 && cols >= 70`, else compact). Menu rows use
-  `menu_entry()` (fixed lockup width, description column) and `key_hints_line()` keycaps.
+  (`v.badge` cannot be used inside `v.rich`). Home is rendered **without modal/card** directly on
+  `base` using `home_layout(rows, art.h, big)` from `home_layout.blood`: outer body col
+  `align:.Center, justify:.Start` + `top_gap` spacer + inner column width fixed `art.w`
+  (`build_logo_large()` at `rows>=40 && cols>=86`, `build_logo(false)` at `rows>=36 && cols>=70`,
+  else compact), logo, tagline centered, `MENU`, six `menu_entry()` rows (selected `select_bg`,
+  others `base`), dividers and `key_hints_line()` keycaps. The raw intro converges to this exact
+  layout (`paint_home_furniture` + `paint_tagline_final`), including header and statusline; keep
+  both paths in sync when changing Home.
 - `handle_event` routes keys per screen; worker + ticker emit `TuiMsg` via `emit(sink, waker, ...)`.
   Chat input keeps `prompt_history` / `history_pos` / `history_draft`: with empty input `↑` recalls
   the last prompt and walks back, `↓` moves forward and restores the draft past the end; submit,
@@ -56,7 +60,9 @@ and structured markdown responses.
   for the 4-col tool/code prefix, tool card content `body_cols - 2`, user bubble wrap
   `body_cols + 2`; split panel outer width clamped `36..64` (38% of cols, max `cols - 56`), panel
   inner width `panel_w - 3`; Chat transcript `view_h = rows - 10`; Models `body_h = rows - 5`; Home
-  modal card `cols - 6` content. Home tagline is `FLM 0.1.0 · Fast · Lean · Minimal`.
+  body height `rows - 5` with shared `home_layout(rows, art.h, big)` (large content 27 rows,
+  compact 16, centered via `top_gap`). Home tagline is `FLM 0.1.0 · Fast · Lean · Minimal`
+  centered under the logo.
 - Tool policy (`write_file`, `run_command`) stays OFF by default.
 - No comments in code unless attribution or non-obvious invariant.
 

@@ -2111,7 +2111,7 @@ priv fn turn_meta(routed: str, elapsed_ms: u64, tokens: Option<u64>) -> str {
 }
 
 priv fn menu_entry(mut v: tui.View<TuiMsg>, width: u64, selected: bool, check: bool, on: bool, label: str, desc: str, c: Rose) {
-    let row_bg = if selected { c.select_bg } else { c.surface }
+    let row_bg = if selected { c.select_bg } else { c.base }
     v.rich(tui.TextOptions { width: .fixed(width.to_u16()), background: row_bg }) { v =>
         if selected {
             v.span("▌ ", tui.Style { foreground: c.lavender, bold: true })
@@ -2219,15 +2219,21 @@ priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c:
         build_logo(true)
     }
     let menu_w = art.w
+    let hl = home_layout(rows, art.h, big)
     let pulse: f64 = 0.5 + 0.5 * std.f64.sin(s.spin.to_f64() * 0.12)
-    v.col(tui.Box { width: .Fill, height: .Fill, align: .Center, justify: .Center }) { mut v =>
-        if big {
-            v.col(tui.Box { width: .Hug, height: .Hug, background: c.surface, border: .Rounded, border_color: c.border_focus, padding: .xy(2, 2), align: .Start }) { mut v =>
-                draw_logo(mut v, art, pulse)
+    v.col(tui.Box { width: .Fill, height: .Fill, align: .Center, justify: .Start }) { mut v =>
+        if hl.top_gap > 0u64 {
+            v.spacer(.fixed(1), .fixed(hl.top_gap.to_u16()))
+        }
+        v.col(tui.Box { width: .fixed(menu_w.to_u16()), height: .Hug, align: .Start }) { mut v =>
+            draw_logo(mut v, art, pulse)
+            if big {
                 v.spacer(.fixed(1), .fixed(1))
-                v.rich { v =>
-                    v.span("FLM 0.1.0", tui.Style { foreground: c.text, bold: true })
-                    v.span("  ·  Fast · Lean · Minimal", tui.Style { foreground: c.subtext })
+                v.col(tui.Box { width: .Fill, height: .Hug, align: .Center }) { mut v =>
+                    v.rich { v =>
+                        v.span("FLM 0.1.0", tui.Style { foreground: c.text, bold: true })
+                        v.span("  ·  Fast · Lean · Minimal", tui.Style { foreground: c.subtext })
+                    }
                 }
                 v.spacer(.fixed(1), .fixed(1))
                 v.divider(foreground: c.lavender, border: .Single)
@@ -2244,14 +2250,14 @@ priv fn draw_home(s: TuiState, mut v: tui.View<TuiMsg>, rows: u64, cols: u64, c:
                 v.divider(foreground: c.border, border: .Single)
                 v.spacer(.fixed(1), .fixed(1))
                 key_hints_line(mut v, false, c)
-            }
-        } else {
-            v.col(tui.Box { width: .Hug, height: .Hug, background: c.surface, border: .Rounded, border_color: c.border_focus, padding: .xy(2, 1), align: .Start }) { mut v =>
-                draw_logo(mut v, art, pulse)
-                v.rich { v =>
-                    v.span("FLM 0.1.0", tui.Style { foreground: c.text, bold: true })
-                    v.span("  ·  Fast · Lean · Minimal", tui.Style { foreground: c.overlay })
+            } else {
+                v.col(tui.Box { width: .Fill, height: .Hug, align: .Center }) { mut v =>
+                    v.rich { v =>
+                        v.span("FLM 0.1.0", tui.Style { foreground: c.text, bold: true })
+                        v.span("  ·  Fast · Lean · Minimal", tui.Style { foreground: c.overlay })
+                    }
                 }
+                v.spacer(.fixed(1), .fixed(1))
                 v.text("MENU", foreground: c.overlay, bold: true)
                 menu_entry(mut v, menu_w, s.menu_cursor == 0u64, false, false, "Chat", "abrir chat", c)
                 menu_entry(mut v, menu_w, s.menu_cursor == 1u64, false, false, "Models", "catálogo de modelos", c)
@@ -2905,7 +2911,7 @@ pub fn run_tui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
     let rt: tui.Runtime<TuiMsg> = tui.Runtime.new<TuiMsg>(120u16, 40u16, ui.tokens.Theme.Dark, terminal.caps_from_env(), rcfg)
     let pwd = std.sys.Env.var("PWD") ?? ""
     let state = initial_state(cfg.defaultModel.clone(), short_cwd(pwd))
-    run_intro()
+    run_intro(cfg.defaultModel, state.cwd)
     let rc: i32 = 1i32
     scope {
         let worker = fork { worker_loop(jobs, rx_sink, waker, cfg, key) }

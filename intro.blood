@@ -1,6 +1,6 @@
 namespace flm_harness
 
-pub const TOTAL_FRAMES: u64 = 90
+pub const TOTAL_FRAMES: u64 = 126
 pub const DROP_FRAMES: u64 = 12
 pub const IMPACT_FRAME: u64 = 12
 pub const REVEAL_START: u64 = 12
@@ -13,7 +13,8 @@ pub const GLOSS2_END: u64 = 66
 pub const PULSE_FRAME: u64 = 48
 pub const TAGLINE_FRAME: u64 = 50
 pub const HINT_FRAME: u64 = 58
-pub const OUTRO_START: u64 = 78
+pub const CONVERGE_START: u64 = 78
+pub const CONVERGE_END: u64 = 104
 pub const FRAME_NS: u64 = 33_000_000
 
 const TAGLINE_COLOR: u32 = 0xA1A1AA
@@ -26,6 +27,23 @@ const SPARK_HEAD: u32 = 0xFFE4E7
 const DROP_PAT: u32 = 0x00BF
 const DOT_PAT: u32 = 0x0004
 
+const UI_BASE: u32 = 0x09090B
+const UI_SELECT: u32 = 0x18181B
+const UI_OVERLAY: u32 = 0x71717A
+const UI_SUBTEXT: u32 = 0xA1A1AA
+const UI_TEXT: u32 = 0xFAFAFA
+const UI_ACCENT: u32 = 0xDC1F3A
+const UI_TEAL: u32 = 0x4ADE80
+const UI_BORDER: u32 = 0x27272A
+const UI_BORDER_FOCUS: u32 = 0x52525B
+
+struct TextSpan {
+    text: str
+    fg: u32
+    bg: u32
+    bold: bool = false
+}
+
 priv fn text_cols(s: str) -> u64 {
     let n: u64 = 0u64
     for i in 0..s.len() {
@@ -37,14 +55,19 @@ priv fn text_cols(s: str) -> u64 {
     n
 }
 
-priv fn paint_cell(mut g: terminal.Grid, col: u64, row: u64, ch: u32, fg: u32, bg: u32) {
+priv fn paint_cell_s(mut g: terminal.Grid, col: u64, row: u64, ch: u32, fg: u32, bg: u32, bold: bool) {
+    let attr = if bold { terminal.ATTR_BOLD } else { terminal.ATTR_NONE }
     terminal.put_char(
         mut g,
         col,
         row,
         std.text.Char(ch),
-        terminal.style_fg_bg(terminal.hex_color(fg), terminal.hex_color(bg)),
+        terminal.style_full(terminal.hex_color(fg), terminal.hex_color(bg), attr),
     )
+}
+
+priv fn paint_cell(mut g: terminal.Grid, col: u64, row: u64, ch: u32, fg: u32, bg: u32) {
+    paint_cell_s(mut g, col, row, ch, fg, bg, false)
 }
 
 priv fn env_flag(name: str) -> bool needs { std.sys.Env } {
@@ -126,13 +149,19 @@ priv fn ease_out_cubic(t: f64) -> f64 {
     1.0 - inv * inv * inv
 }
 
-priv fn outro_mix(frame: u64) -> f64 {
-    if frame > OUTRO_START {
-        let span: f64 = (TOTAL_FRAMES - 1u64 - OUTRO_START).to_f64()
-        std.f64.clamp((frame - OUTRO_START).to_f64() / span, 0.0, 1.0)
-    } else {
+priv fn converge_t(frame: u64) -> f64 {
+    if frame <= CONVERGE_START {
         0.0
+    } else if frame >= CONVERGE_END {
+        1.0
+    } else {
+        (frame - CONVERGE_START).to_f64() / (CONVERGE_END - CONVERGE_START).to_f64()
     }
+}
+
+priv fn lerp_u64(a: u64, b: u64, t: f64) -> u64 {
+    let v: f64 = a.to_f64() + (b.to_f64() - a.to_f64()) * std.f64.clamp(t, 0.0, 1.0)
+    if v <= 0.0 { 0u64 } else { (v + 0.5).to_u64() }
 }
 
 priv fn gloss_at(col: u64, row: u64, frame: u64, start: u64, end: u64, lock_w: u64, slope: f64, gain: f64) -> f64 {
@@ -250,7 +279,7 @@ priv fn paint_prelude(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, lock_
     }
 }
 
-priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cell: LogoCell, frame: u64, look: u8, mono: bool, outro: f64) {
+priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cell: LogoCell, frame: u64, look: u8, mono: bool, outro: f64, settle: f64) {
     if cell.cp == 0u32 {
         return
     }
@@ -287,8 +316,15 @@ priv fn paint_logo_cell(mut g: terminal.Grid, ox: u64, oy: u64, lock_w: u64, cel
     let g2: f64 = gloss_at(cell.col, cell.row, frame, GLOSS2_START, GLOSS2_END, lock_w, -0.35, 0.48)
     let gloss: f64 = std.f64.clamp(g1 + g2, 0.0, 0.90)
     let c3: u32 = if gloss > 0.0 { mix_rgb(c2, 0xFFFFFFu32, gloss) } else { c2 }
-    let final_rgb: u32 = tint_rgb(mix_rgb(c3, BASE_RGB, outro), mono)
-    let glyph: u32 = glyph_for_pattern(pat, look)
+    let rendered: u32 = tint_rgb(mix_rgb(c3, BASE_RGB, outro), mono)
+    let home_rgb: u32 = if cell.kind == 1u8 {
+        mix_rgb(cell.fg, 0xFFFFFFu32, 0.11)
+    } else {
+        cell.fg
+    }
+    let final_rgb: u32 = if settle > 0.0 { mix_rgb(rendered, home_rgb, std.f64.clamp(settle, 0.0, 1.0)) } else { rendered }
+    let glyph_look: u8 = if settle >= 1.0 { LOOK_BRAILLE } else { look }
+    let glyph: u32 = glyph_for_pattern(pat, glyph_look)
     paint_cell(mut g, ox + cell.col, oy + cell.row, glyph, final_rgb, BASE_RGB)
 }
 
@@ -309,7 +345,178 @@ priv fn paint_staggered(mut g: terminal.Grid, x0: u64, y: u64, text: str, frame:
     }
 }
 
-pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+priv fn paint_one(mut g: terminal.Grid, x0: u64, y: u64, text: str, fg: u32, bg: u32, alpha: f64, bold: bool, cols: u64) -> u64 {
+    let fg_e: u32 = mix_rgb(BASE_RGB, fg, alpha)
+    let bg_e: u32 = mix_rgb(BASE_RGB, bg, alpha)
+    let i: u64 = 0u64
+    let cr: u64 = x0
+    while i < text.len() && cr < cols {
+        let d = std.text.decode_char(text, i)
+        let cp: u32 = d.c
+        paint_cell_s(mut g, cr, y, cp, fg_e, bg_e, bold)
+        i += d.len
+        cr += 1u64
+    }
+    x0 + text_cols(text)
+}
+
+priv fn paint_spans(mut g: terminal.Grid, x0: u64, y: u64, spans: Vec<TextSpan>, alpha: f64, cols: u64) -> u64 {
+    let cr: u64 = x0
+    for sp in spans {
+        cr = paint_one(mut g, cr, y, sp.text, sp.fg, sp.bg, alpha, sp.bold, cols)
+    }
+    cr
+}
+
+priv fn paint_rule(mut g: terminal.Grid, x0: u64, y: u64, width: u64, fg: u32, bg: u32, alpha: f64, cols: u64) {
+    let fg_e: u32 = mix_rgb(BASE_RGB, fg, alpha)
+    let bg_e: u32 = mix_rgb(BASE_RGB, bg, alpha)
+    let end: u64 = if x0 + width < cols { x0 + width } else { cols }
+    for cr in x0..end {
+        paint_cell(mut g, cr, y, 0x2500u32, fg_e, bg_e)
+    }
+}
+
+priv fn paint_menu_row(mut g: terminal.Grid, x0: u64, y: u64, width: u64, selected: bool, check: bool, on: bool, label: str, desc: str, alpha: f64, cols: u64, rows: u64) {
+    if y >= rows {
+        return
+    }
+    let bg: u32 = if selected { UI_SELECT } else { UI_BASE }
+    let bg_e: u32 = mix_rgb(BASE_RGB, bg, alpha)
+    let end: u64 = if x0 + width < cols { x0 + width } else { cols }
+    for cr in x0..end {
+        paint_cell(mut g, cr, y, 0x20u32, bg_e, bg_e)
+    }
+    let cr: u64 = x0
+    if selected {
+        cr = paint_one(mut g, cr, y, "▌ ", UI_ACCENT, bg, alpha, true, cols)
+    } else {
+        cr = paint_one(mut g, cr, y, "  ", UI_OVERLAY, bg, alpha, false, cols)
+    }
+    let used: u64 = if check { 4u64 + sw(label) } else { sw(label) }
+    if check {
+        let marker: str = if on { "[x]" } else { "[ ]" }
+        let mst: u32 = if on {
+            UI_TEAL
+        } else if selected {
+            UI_SUBTEXT
+        } else {
+            UI_OVERLAY
+        }
+        cr = paint_one(mut g, cr, y, marker, mst, bg, alpha, on, cols)
+        cr = paint_one(mut g, cr, y, " ", UI_OVERLAY, bg, alpha, false, cols)
+    }
+    let lst: u32 = if selected { UI_TEXT } else { UI_SUBTEXT }
+    cr = paint_one(mut g, cr, y, label, lst, bg, alpha, selected, cols)
+    let pad: u64 = if 18u64 > used { 18u64 - used } else { 0u64 }
+    cr = paint_one(mut g, cr, y, spaces(pad + 2u64), UI_OVERLAY, bg, alpha, false, cols)
+    let dst: u32 = if selected { UI_SUBTEXT } else { UI_OVERLAY }
+    let _ = paint_one(mut g, cr, y, desc, dst, bg, alpha, false, cols)
+}
+
+priv fn paint_hints(mut g: terminal.Grid, x0: u64, y: u64, compact: bool, alpha: f64, cols: u64, rows: u64) {
+    if y >= rows {
+        return
+    }
+    let spans: Vec<TextSpan> = if compact {
+        [
+            TextSpan { text: " j/k ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: " ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: " enter ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: " ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: " space ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: " ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: " q ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: " salir", fg: UI_OVERLAY, bg: UI_BASE }
+        ]
+    } else {
+        [
+            TextSpan { text: " j/k ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: " mover   ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: " enter ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: " abrir   ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: " space ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: " toggle   ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: " q ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: " salir", fg: UI_OVERLAY, bg: UI_BASE }
+        ]
+    }
+    let _ = paint_spans(mut g, x0, y, spans, alpha, cols)
+}
+
+priv fn paint_home_furniture(mut g: terminal.Grid, cols: u64, rows: u64, hl: HomeLayout, big: bool, menu_w: u64, ox: u64, model: str, cwd: str, alpha: f64) {
+    if alpha <= 0.0 {
+        return
+    }
+    if rows > 2u64 {
+        let hs: Vec<TextSpan> = [
+            TextSpan { text: "⢿ ", fg: UI_ACCENT, bg: UI_BASE, bold: true }
+            TextSpan { text: "flm", fg: UI_TEXT, bg: UI_BASE, bold: true }
+            TextSpan { text: "  › ", fg: UI_BORDER_FOCUS, bg: UI_BASE }
+            TextSpan { text: " MENU ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+        ]
+        let _ = paint_spans(mut g, 4u64, 1u64, hs, alpha, cols)
+    }
+    if rows > 3u64 && cols > 4u64 {
+        paint_rule(mut g, 2u64, 2u64, cols - 4u64, UI_BORDER, UI_BASE, alpha, cols)
+    }
+    if hl.menu_label_y < rows {
+        let _ = paint_one(mut g, ox, hl.menu_label_y, "MENU", UI_OVERLAY, UI_BASE, alpha, true, cols)
+    }
+    paint_menu_row(mut g, ox, hl.menu_y, menu_w, true, false, false, "Chat", "abrir chat", alpha, cols, rows)
+    paint_menu_row(mut g, ox, hl.menu_y + 1u64, menu_w, false, false, false, "Models", "catálogo de modelos", alpha, cols, rows)
+    paint_menu_row(mut g, ox, hl.menu_y + 2u64, menu_w, false, true, false, "write_file", "permitir escritura", alpha, cols, rows)
+    paint_menu_row(mut g, ox, hl.menu_y + 3u64, menu_w, false, true, false, "run_command", "permitir shell", alpha, cols, rows)
+    paint_menu_row(mut g, ox, hl.menu_y + 4u64, menu_w, false, false, false, "Clear transcript", "borrar conversación", alpha, cols, rows)
+    paint_menu_row(mut g, ox, hl.menu_y + 5u64, menu_w, false, false, false, "Quit", "salir de flm", alpha, cols, rows)
+    if big {
+        if hl.divider_y < rows {
+            paint_rule(mut g, ox, hl.divider_y, menu_w, UI_ACCENT, UI_BASE, alpha, cols)
+        }
+        if hl.divider2_y < rows {
+            paint_rule(mut g, ox, hl.divider2_y, menu_w, UI_BORDER, UI_BASE, alpha, cols)
+        }
+        paint_hints(mut g, ox, hl.hints_y, false, alpha, cols, rows)
+    } else {
+        paint_hints(mut g, ox, hl.hints_y, true, alpha, cols, rows)
+    }
+    if rows > 2u64 {
+        let status_y: u64 = rows - 2u64
+        let cwd_text: str = if cwd.len() > 0u64 { cwd.clone() } else { "~" }
+        let ss: Vec<TextSpan> = [
+            TextSpan { text: " ${model} ", fg: UI_TEXT, bg: UI_SELECT, bold: true }
+            TextSpan { text: "  ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: cwd_text, fg: UI_SUBTEXT, bg: UI_BASE, bold: true }
+            TextSpan { text: "  ", fg: UI_BORDER, bg: UI_BASE }
+            TextSpan { text: "write ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: "off", fg: UI_SUBTEXT, bg: UI_BASE }
+            TextSpan { text: "  ", fg: UI_BORDER, bg: UI_BASE }
+            TextSpan { text: "shell ", fg: UI_OVERLAY, bg: UI_BASE }
+            TextSpan { text: "off", fg: UI_SUBTEXT, bg: UI_BASE }
+        ]
+        let _ = paint_spans(mut g, 4u64, status_y, ss, alpha, cols)
+        let ready: str = "● ready"
+        let rw: u64 = text_cols(ready)
+        if cols > 4u64 + rw {
+            let rx: u64 = cols - 4u64 - rw
+            let _ = paint_one(mut g, rx, status_y, ready, UI_TEAL, UI_BASE, alpha, true, cols)
+        }
+    }
+}
+
+priv fn paint_tagline_final(mut g: terminal.Grid, x0: u64, y: u64, big: bool, t: f64, mono: bool, cols: u64) {
+    let pre: str = "FLM 0.1.0"
+    let suf: str = "  ·  Fast · Lean · Minimal"
+    let home_pre: u32 = UI_TEXT
+    let home_suf: u32 = if big { UI_SUBTEXT } else { UI_OVERLAY }
+    let start_c: u32 = tint_rgb(TAGLINE_COLOR, mono)
+    let fg_pre: u32 = mix_rgb(start_c, home_pre, std.f64.clamp(t, 0.0, 1.0))
+    let fg_suf: u32 = mix_rgb(start_c, home_suf, std.f64.clamp(t, 0.0, 1.0))
+    let cr: u64 = paint_one(mut g, x0, y, pre, fg_pre, UI_BASE, 1.0, true, cols)
+    let _ = paint_one(mut g, cr, y, suf, fg_suf, UI_BASE, 1.0, false, cols)
+}
+
+pub fn run_intro(model: str, cwd: str) needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
     if env_flag("FLM_NO_INTRO") {
         return
     }
@@ -326,22 +533,24 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
     let size = h.size()
     let cols: u64 = if size.ws_col == 0u16 { 120u64 } else { size.ws_col.to_u64() }
     let rows: u64 = if size.ws_row == 0u16 { 40u64 } else { size.ws_row.to_u64() }
-    let use_large: bool = cols >= LARGE_W + 6u64 && rows >= LARGE_H + 7u64
-    let use_big: bool = cols >= LOGO_W + 4u64 && rows >= LOGO_H + 7u64
-    let use_compact: bool = cols >= COMPACT_W + 2u64 && rows >= COMPACT_H + 6u64
-    if !use_large && !use_big && !use_compact {
+    let big: bool = rows >= 36u64 && cols >= 70u64
+    let use_large: bool = rows >= 40u64 && cols >= 86u64
+    let use_compact: bool = cols >= COMPACT_W + 6u64 && rows >= 22u64
+    if !use_large && !big && !use_compact {
         let _ = terminal.Host.close(move h)
         return
     }
     let art: LogoArt = if use_large {
         build_logo_large()
-    } else if use_big {
+    } else if big {
         build_logo(false)
     } else {
         build_logo(true)
     }
-    let ox: u64 = (cols - art.w) / 2u64
-    let oy: u64 = if rows > art.h + 5u64 { (rows - art.h - 5u64) / 2u64 } else { 0u64 }
+    let menu_w: u64 = art.w
+    let ox: u64 = (cols - menu_w) / 2u64
+    let oy_intro: u64 = if rows > art.h + 5u64 { (rows - art.h - 5u64) / 2u64 } else { 0u64 }
+    let hl = home_layout(rows, art.h, big)
     let scr = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, cols.to_u16(), rows.to_u16())
     let look: u8 = parse_look()
     let mono: bool = env_lower("FLM_INTRO_THEME") == "mono"
@@ -352,28 +561,33 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
     let reduced: bool = env_flag("FLM_REDUCED_MOTION")
     let total: u64 = if reduced { 1u64 } else { TOTAL_FRAMES }
     for fi in 0..total {
-        let frame: u64 = if reduced { OUTRO_START - 1u64 } else { fi }
-        let outro: f64 = if reduced { 0.0 } else { outro_mix(frame) }
+        let frame: u64 = if reduced { TOTAL_FRAMES - 1u64 } else { fi }
+        let ct: f64 = if reduced { 1.0 } else { converge_t(frame) }
+        let ce: f64 = ease_out_cubic(ct)
+        let amb: f64 = ease_out_cubic(std.f64.clamp(ct / 0.50, 0.0, 1.0))
+        let menu_reveal: f64 = ease_out_cubic(std.f64.clamp((ct - 0.34) / 0.66, 0.0, 1.0))
+        let oy_cur: u64 = if ct <= 0.0 { oy_intro } else if ct >= 1.0 { hl.logo_y } else { lerp_u64(oy_intro, hl.logo_y, ce) }
         for y in 0..rows {
             for col in 0..cols {
                 paint_cell(mut scr.grid, col, y, 0x20u32, BASE_RGB, BASE_RGB)
             }
         }
-        paint_background(mut scr.grid, cols, rows, frame, look, mono, outro)
-        paint_motes(mut scr.grid, cols, rows, frame, look, mono, outro)
-        paint_prelude(mut scr.grid, ox, oy, art.w, art.h, cols, rows, frame, look, mono, outro)
+        paint_background(mut scr.grid, cols, rows, frame, look, mono, amb)
+        paint_motes(mut scr.grid, cols, rows, frame, look, mono, amb)
+        paint_prelude(mut scr.grid, ox, oy_intro, art.w, art.h, cols, rows, frame, look, mono, amb)
         for i in 0..art.cells.len() {
             let cell = art.cells[i]
-            paint_logo_cell(mut scr.grid, ox, oy, art.w, cell, frame, look, mono, outro)
+            paint_logo_cell(mut scr.grid, ox, oy_cur, art.w, cell, frame, look, mono, 0.0, ce)
         }
         let wave_fade: f64 = if frame > WAVE_START {
             std.f64.clamp((frame - WAVE_START).to_f64() / 14.0, 0.0, 1.0)
         } else {
             0.0
         }
-        let rule_y: u64 = oy + art.h + 1u64
-        if wave_fade > 0.0 && rule_y < rows {
-            let wave_rgb: u32 = tint_rgb(mix_rgb(mix_rgb(BASE_RGB, WAVE_DARK, wave_fade), BASE_RGB, outro), mono)
+        let wave_alpha: f64 = wave_fade * (1.0 - std.f64.clamp(ct / 0.30, 0.0, 1.0))
+        let rule_y: u64 = oy_intro + art.h + 1u64
+        if wave_alpha > 0.0 && rule_y < rows {
+            let wave_rgb: u32 = tint_rgb(mix_rgb(BASE_RGB, WAVE_DARK, wave_alpha), mono)
             for cx in 0..art.w {
                 let pat: u32 = wave_glyph(cx, frame)
                 if pat != 0u32 {
@@ -381,30 +595,39 @@ pub fn run_intro() needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, st
                 }
             }
         }
+        let tw: u64 = text_cols(tagline)
+        let ty_intro: u64 = oy_intro + art.h + 3u64
+        let ty_cur: u64 = if ct <= 0.0 { ty_intro } else if ct >= 1.0 { hl.tagline_y } else { lerp_u64(ty_intro, hl.tagline_y, ce) }
         if frame >= TAGLINE_FRAME {
-            let tw: u64 = text_cols(tagline)
-            let ty: u64 = oy + art.h + 3u64
-            if cols >= tw && ty < rows {
+            if cols >= tw && ty_cur < rows {
                 let tx: u64 = (cols - tw) / 2u64
-                paint_staggered(mut scr.grid, tx, ty, tagline, frame, TAGLINE_FRAME, 0x3F3F46u32, TAGLINE_COLOR, mono, outro)
+                if ct > 0.0 {
+                    paint_tagline_final(mut scr.grid, tx, ty_cur, big, ce, mono, cols)
+                } else {
+                    paint_staggered(mut scr.grid, tx, ty_cur, tagline, frame, TAGLINE_FRAME, 0x3F3F46u32, TAGLINE_COLOR, mono, 0.0)
+                }
             }
         }
         if frame >= HINT_FRAME {
-            let f: f64 = std.f64.clamp((frame - HINT_FRAME).to_f64() / 8.0, 0.0, 1.0)
-            let hint_rgb: u32 = tint_rgb(mix_rgb(mix_rgb(0x27272Au32, HINT_COLOR, f), BASE_RGB, outro), mono)
-            let hw: u64 = text_cols(hint)
-            let hy: u64 = oy + art.h + 5u64
-            if cols >= hw && hy < rows {
-                let hx: u64 = (cols - hw) / 2u64
-                let _ = terminal.put_str(
-                    mut scr.grid,
-                    hx,
-                    hy,
-                    hint,
-                    terminal.style_fg_bg(terminal.hex_color(hint_rgb), terminal.hex_color(BASE_RGB)),
-                )
+            let hint_alpha: f64 = 1.0 - std.f64.clamp(ct / 0.25, 0.0, 1.0)
+            if hint_alpha > 0.0 {
+                let f: f64 = std.f64.clamp((frame - HINT_FRAME).to_f64() / 8.0, 0.0, 1.0)
+                let hint_rgb: u32 = tint_rgb(mix_rgb(mix_rgb(BASE_RGB, HINT_COLOR, f), BASE_RGB, 1.0 - hint_alpha), mono)
+                let hw: u64 = text_cols(hint)
+                let hy: u64 = oy_intro + art.h + 5u64
+                if cols >= hw && hy < rows {
+                    let hx: u64 = (cols - hw) / 2u64
+                    let _ = terminal.put_str(
+                        mut scr.grid,
+                        hx,
+                        hy,
+                        hint,
+                        terminal.style_fg_bg(terminal.hex_color(hint_rgb), terminal.hex_color(BASE_RGB)),
+                    )
+                }
             }
         }
+        paint_home_furniture(mut scr.grid, cols, rows, hl, big, menu_w, ox, model, cwd, menu_reveal)
         let bytes: u64 = terminal.Screen.present(mut scr, rev)
         rev += 1u64
         if !terminal.Host.show(mut h, mut scr, bytes) {

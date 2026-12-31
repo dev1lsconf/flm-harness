@@ -12,7 +12,8 @@ desarrollo, testing, extensión y operación. Para inicio rápido ver [`README.m
   escritura y **panel lateral de archivo/diff**,
 - una **TUI full-screen** minimalista con identidad Blood,
 - un **intro animado** con gota braille, impacto radial + chispas, lockup braille
-  halftone/dither, ambiente de lluvia/motas, gloss doble y fade de salida.
+  halftone/dither, ambiente de lluvia/motas, gloss doble y **convergencia al Home sin modal**
+  (el frame final coincide con el primer frame de la TUI).
 
 Se compila a un binario único (`flm`, ~3.0 MB) sin dependencias de runtime.
 Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
@@ -63,7 +64,8 @@ Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 | `agent.blood` | Loop headless usado por `flm agent`. |
 | `tui_app.blood` | Estado TUI, reducer, renderer markdown, panel/aprobación, layout, worker y ticker. |
 | `ascii_logo.blood` | Lockup braille FLM: geometría wordmark, gota halftone/dither, look modes, hash y paleta. |
-| `intro.blood` | Renderer raw del intro (ambiente, decode, gloss doble, onda, tagline, look/tema) y timeline. |
+| `home_layout.blood` | Layout compartido Home/intro: `home_layout(rows, art_h, big)` (logo, tagline, divisores, menú, hints, `top_gap`). |
+| `intro.blood` | Renderer raw del intro (ambiente, decode, gloss doble, onda, flechas, convergencia al Home, look/tema). |
 | `*_tests.blood` | Suite offline (config, router, tools, agent, tui, intro). |
 
 ## 3. Toolchain y build
@@ -264,10 +266,16 @@ Streaming:
   transcript sea exacto.
 - Alturas: `view_h = rows - 10` en Chat (header 1 + divider 1 + composer 5 + status 1 + padding
   vertical 2); `draw_models` usa `rows - 5` y descuenta header/hint.
-- Modal Home: card `#111113` con borde `#52525B`; lockup braille responsive (`74×10` si
-  `rows >= 40 && cols >= 86`, estándar `60×8` si `rows >= 36 && cols >= 70`, compacto `46×6` si no).
-  Filas con descripción alineada (`menu_entry`), selección con banda `select_bg` + barra `▌`,
-  checkboxes `[x]`/`[ ]` y pie con keycaps (`key_hints_line`).
+- Home sin modal: contenido directo sobre `#09090B` (sin card/borde/fondo `surface`) usando
+  `home_layout(rows, art_h, big)` de `home_layout.blood`. Lockup braille responsive (`74×10` si
+  `rows >= 40 && cols >= 86`, estándar `60×8` si `rows >= 36 && cols >= 70`, compacto `46×6` si no);
+  columna de ancho `art.w` centrada horizontalmente, `top_gap = (rows - 5 - content_h) / 2` desde
+  `y = 3` (debajo de header/divider). Contenido big: logo, spacer, tagline centrada, spacer, divider
+  acento, spacer, `MENU`, spacer, 6 filas `menu_entry` (no seleccionadas con fondo `base`,
+  seleccionada `select_bg`), spacer, divider `border`, spacer, keycaps. Compact: logo, tagline
+  centrada, spacer, `MENU`, 6 filas, keycaps. Header y statusline se dibujan en `y=1`, `y=2` y
+  `y=rows-2`; el intro replica exactamente esas filas y el menú en su frame final para que el
+  relevo a la TUI no tenga salto.
 - Tokens: base `#09090B`, surface `#111113`, select_bg `#18181B`, code_bg `#1C1C1F`, overlay
   `#71717A`, text `#FAFAFA`, subtext `#A1A1AA`, acento Blood `#DC1F3A`, accent_dim `#5A1520`,
   error `#FF4057`, success `#4ADE80`, warning `#FBBF24`, link `#7DD3FC`, bordes `#27272A` /
@@ -335,11 +343,13 @@ Streaming:
 
 Ver [`docs/INTRO.md`](INTRO.md). Puntos clave: `DROP_FRAMES`/`IMPACT_FRAME`, `REVEAL_START`/
 `REVEAL_END`, `WAVE_START`, `GLOSS_START`/`GLOSS_END`, `GLOSS2_START`/`GLOSS2_END`,
-`PULSE_FRAME`, `TAGLINE_FRAME`, `HINT_FRAME`, `OUTRO_START`, `TOTAL_FRAMES`; geometría, look
-modes y colores en `ascii_logo.blood` (`build_logo`, `build_logo_large`, `glyph_for_pattern`,
-`tint_rgb`, `LogoCell.rank` radial, `wave_glyph`, `mix_rgb`). `FLM_INTRO_LOOK=braille|blocks|dots|ascii`
-y `FLM_INTRO_THEME=arterial|mono` ajustan glifo y paleta; `FLM_REDUCED_MOTION=1` muestra el frame
-final estático ~1.2 s.
+`PULSE_FRAME`, `TAGLINE_FRAME`, `HINT_FRAME`, `CONVERGE_START`/`CONVERGE_END`, `TOTAL_FRAMES`;
+geometría, look modes y colores en `ascii_logo.blood` (`build_logo`, `build_logo_large`,
+`glyph_for_pattern`, `tint_rgb`, `LogoCell.rank` radial, `wave_glyph`, `mix_rgb`). La fase
+`CONVERGE_START..CONVERGE_END` mueve el logo a `home_layout().logo_y`, funde ambiente/hint/onda y
+revela header/status/menú idénticos al Home; el hold final mantiene `settle=1` (colores Home).
+`FLM_INTRO_LOOK=braille|blocks|dots|ascii` y `FLM_INTRO_THEME=arterial|mono` ajustan glifo y
+paleta; `FLM_REDUCED_MOTION=1` muestra el Home final estático ~1.2 s.
 
 ## 9. Calidad y checklist de PR/commit
 
@@ -378,7 +388,8 @@ blood build -o flm
 
 - [`README.md`](../README.md) — overview y quick start.
 - [`docs/BRAND.md`](BRAND.md) — marca FLM (Fast, Lean, Minimal), lockup, paleta y microcopy.
-- [`docs/INTRO.md`](../docs/INTRO.md) — intro, look/tema y timeline.
+- [`docs/INTRO.md`](../docs/INTRO.md) — intro, look/tema, convergencia al Home y timeline.
+- [`home_layout.blood`](../home_layout.blood) — geometría compartida del Home y del frame final del intro.
 - [`COMMITS.md`](../COMMITS.md) — convención y leyenda de commits.
 - [`CHANGELOG.md`](../CHANGELOG.md) — cambios.
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md) — flujo de contribución.

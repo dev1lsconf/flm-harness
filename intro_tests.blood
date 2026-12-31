@@ -64,8 +64,9 @@ test "intro timeline stays within bounds" {
     assert GLOSS2_START < GLOSS2_END && GLOSS2_END <= TOTAL_FRAMES
     assert PULSE_FRAME < HINT_FRAME
     assert TAGLINE_FRAME < HINT_FRAME
-    assert HINT_FRAME < OUTRO_START
-    assert OUTRO_START < TOTAL_FRAMES
+    assert HINT_FRAME < CONVERGE_START
+    assert CONVERGE_START < CONVERGE_END
+    assert CONVERGE_END < TOTAL_FRAMES
     assert LARGE_W > LOGO_W && LARGE_H > LOGO_H
     assert COMPACT_W < LOGO_W && COMPACT_H < LOGO_H
 }

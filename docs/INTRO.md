@@ -1,10 +1,11 @@
 # Intro animado y lockup FLM
 
 El intro se reproduce antes de `tui.run` en alt-screen raw con `terminal.Host` +
-`terminal.Screen` (diff encoder nativo), a 30 fps (`FRAME_NS = 33 ms`), 90 frames (~3 s). El mismo
-lockup braille se usa en el menú principal de la TUI.
+`terminal.Screen` (diff encoder nativo), a 30 fps (`FRAME_NS = 33 ms`), 126 frames (~4.2 s). El
+mismo lockup braille se usa en el Home de la TUI; la fase final del intro converge al layout exacto
+de Home (sin modal) para que el relevo a la TUI no tenga salto.
 
-![Lockup braille FLM al final del intro](assets/intro.png)
+![Intro: ambiente braille, lockup FLM, onda y tagline antes de converger al Home](assets/intro.png)
 
 ## Implementado
 
@@ -29,7 +30,7 @@ lockup braille se usa en el menú principal de la TUI.
    (28 frames, gravedad lateral y vida cuadrática) mientras arranca el reveal radial.
 6. **Ambiente**: columnas braille tenues tipo lluvia (`paint_background`, 18 columnas × 3 celdas,
    fade-in 18 frames) y 16 motas flotantes con parpadeo (`paint_motes`) en sangre oscura, siempre
-   detrás del lockup y apagadas en el outro.
+   detrás del lockup; se disipan hacia `#09090B` durante la convergencia.
 7. **Gloss doble y pulso**: gloss diagonal `smoothstep` (`exp(-d²/5)·0.72`) en 36–54 y un segundo
    gloss contra-direccional en 48–66; pulso más marcado del highlight de la gota
    (`0.12 + 0.18·sin`) desde frame 48.
@@ -51,28 +52,41 @@ lockup braille se usa en el menú principal de la TUI.
 | 48+ | pulso del highlight de la gota |
 | 50+ | tagline escalonada `FLM 0.1.0 · Fast · Lean · Minimal` |
 | 58+ | hint `any key to skip` con fade de 8 frames |
-| 78–89 | **outro fade**: todos los colores mezclan a `#09090B` para entrar al menú |
+| 78–104 | **convergencia al Home**: ambiente/motas/hint/onda se apagan; logo y tagline se mueven a su posición de Home; header, divider, statusline, menú y keycaps aparecen con fade/slide |
+| 104–125 | hold del Home final (~0.7 s), idéntico al primer frame de la TUI |
 
-11. **Responsive**: el intro elige Large si `cols >= 80 && rows >= 17`, Standard si
-    `cols >= 64 && rows >= 15`, Compact si `cols >= 48 && rows >= 12`; si nada cabe retorna sin
-    dibujar. El menú elige Large si `rows >= 40 && cols >= 86`, Standard si
-    `rows >= 36 && cols >= 70`, Compact en otro caso.
-12. **Accesibilidad y entrada**: `FLM_NO_INTRO=1` omite el intro; `FLM_REDUCED_MOTION=1` muestra un
-    frame final estático (sin decode/gloss/outro) durante ~1.2 s o hasta cualquier tecla; cualquier
-    tecla real cancela la animación normal. El loop ignora eventos de terminal que no son teclas
-    (focus-in/out `ESC[I`/`ESC[O`, mouse SGR/X10, respuestas OSC/CSI) y teclas residuales de
-    lanzamiento durante los primeros ~200 ms; si el host reporta tamaño `0×0` usa `120×40`.
-13. **Menú principal** (`tui_app.blood`): lockup braille responsive + filas `menu_entry` con
+11. **Convergencia intro → Home** (`intro.blood` + `home_layout.blood`):
+    - `home_layout(rows, art_h, big)` calcula las posiciones finales de logo, tagline, divisores,
+      `MENU`, filas y keycaps (y `top_gap`); Home y el intro la comparten.
+    - `converge_t(frame)` va de 0 a 1 entre `CONVERGE_START=78` y `CONVERGE_END=104`; `settle`
+      interpola colores del logo hacia los exactos de Home (pulso de la gota fijo en `0.11` para
+      coincidir con `spin=0`) y la tagline pasa a `FLM 0.1.0` bold + sufijo (`subtext`/`overlay`).
+    - El ambiente se apaga en `ct/0.50`, el hint en `ct/0.25`, la onda en `ct/0.30`; el menú,
+      header y statusline aparecen desde `ct=0.34` (`menu_reveal`), con las mismas filas,
+      descripciones, checkboxes, banda `select_bg`, keycaps y statusline (`write off`, `shell off`,
+      `● ready`) que dibuja `draw_home`.
+    - El frame final (125) y el modo reducido coinciden con el primer frame de Home; el handoff
+      cierra el `Host` y `tui.run` dibuja Home sin salto de layout.
+12. **Responsive**: el intro y Home eligen Large si `cols >= 86 && rows >= 40`, Standard si
+    `cols >= 70 && rows >= 36`, Compact si `cols >= 52 && rows >= 22`; si nada cabe el intro
+    retorna sin dibujar.
+13. **Accesibilidad y entrada**: `FLM_NO_INTRO=1` omite el intro; `FLM_REDUCED_MOTION=1` muestra el
+    Home final estático durante ~1.2 s o hasta cualquier tecla; cualquier tecla real cancela la
+    animación normal. El loop ignora eventos de terminal que no son teclas (focus-in/out
+    `ESC[I`/`ESC[O`, mouse SGR/X10, respuestas OSC/CSI) y teclas residuales de lanzamiento durante
+    los primeros ~200 ms; si el host reporta tamaño `0×0` usa `120×40`.
+14. **Home sin modal** (`tui_app.blood`): contenido directo sobre `#09090B` (sin card/borde/fondo
+    `surface`): lockup braille responsive, tagline centrada, `MENU`, filas `menu_entry` con
     descripción alineada (`abrir chat`, `catálogo de modelos`, `permitir escritura`, …), banda
-    `select_bg` en la selección, checkbox `[x]`/`[ ]` y pie `key_hints_line` con keycaps. En Home el
-    highlight de la gota pulsa en idle (ticker redibuja cada 4 ticks ≈ 3 fps).
+    `select_bg` en la selección, checkboxes `[x]`/`[ ]`, divisores y pie `key_hints_line` con
+    keycaps. El highlight de la gota pulsa en idle (ticker redibuja cada 4 ticks ≈ 3 fps).
 
 ## Variables de entorno
 
 | Variable | Valores | Efecto |
 | --- | --- | --- |
 | `FLM_NO_INTRO` | `1`/`true` | omite el intro por completo |
-| `FLM_REDUCED_MOTION` | `1`/`true` | frame final estático ~1.2 s o hasta tecla |
+| `FLM_REDUCED_MOTION` | `1`/`true` | Home final estático ~1.2 s o hasta tecla |
 | `FLM_INTRO_LOOK` | `braille` (default), `blocks`, `dots`, `ascii` | glifo de cada celda braille |
 | `FLM_INTRO_THEME` | `arterial` (default), `mono` | paleta arterial o monocroma hueso |
 
@@ -80,25 +94,28 @@ lockup braille se usa en el menú principal de la TUI.
 
 - Timeline: `DROP_FRAMES`, `IMPACT_FRAME`, `REVEAL_START`, `REVEAL_END`, `WAVE_START`,
   `GLOSS_START`, `GLOSS_END`, `GLOSS2_START`, `GLOSS2_END`, `PULSE_FRAME`, `TAGLINE_FRAME`,
-  `HINT_FRAME`, `OUTRO_START`, `TOTAL_FRAMES` en `intro.blood`.
+  `HINT_FRAME`, `CONVERGE_START`, `CONVERGE_END`, `TOTAL_FRAMES` en `intro.blood`.
+- Layout compartido: `home_layout(rows, art_h, big)` en `home_layout.blood` (`logo_y`,
+  `tagline_y`, `divider_y`, `menu_label_y`, `menu_y`, `divider2_y`, `hints_y`, `top_gap`).
 - Geometría/colores: `ascii_logo.blood` (`build_logo`, `build_logo_large`, `word_shape`,
   `drop_field`, `WORD_RAMP`, `DROP_RAMP`, `BAYER4`, `mix_rgb`, `hash01`, `reveal_rank`,
   `glyph_for_pattern`, `tint_rgb`).
 - Animación: `paint_background`, `paint_motes`, `paint_prelude`, `paint_logo_cell`,
-  `paint_staggered`, `outro_mix`, `ease_out_cubic`, `gloss_at` en `intro.blood` y `wave_glyph` en
-  `ascii_logo.blood`.
+  `paint_staggered`, `paint_home_furniture`, `converge_t`, `ease_out_cubic`, `gloss_at`,
+  `paint_tagline_final` en `intro.blood` y `wave_glyph` en `ascii_logo.blood`.
 
 ## Propuestas para siguientes iteraciones
 
 | # | Propuesta | Impacto | Esfuerzo | Notas |
 | --- | --- | --- | --- | --- |
-| 1 | **Slide/crossfade intro → card del menú** (no solo fade a negro) | Medio | Medio | Requiere coordinar el primer frame de `tui.run` con el lockup del menú. |
-| 2 | **Onboarding first-run**: flag en `~/.config/flm-harness/seen-intro` | Medio | Bajo | Combinar con `--intro`/`--no-intro`. |
-| 3 | **ASCII shape con contornos** (`/ \ | _`) alrededor de la gota/letras | Medio | Medio | Variante artesanal además de los look modes. |
+| 1 | **Onboarding first-run**: flag en `~/.config/flm-harness/seen-intro` | Medio | Bajo | Combinar con `--intro`/`--no-intro`. |
+| 2 | **ASCII shape con contornos** (`/ \ | _`) alrededor de la gota/letras | Medio | Medio | Variante artesanal además de los look modes. |
 
 ## Referencias
 
 - `ascii_logo.blood` — geometría braille, dithering, look modes, paleta y helpers.
-- `intro.blood` — renderer raw, ambiente, prelude, timeline, look/theme, outro y reduced motion.
-- `intro_tests.blood` — lockup (standard/compact/large), mixing/hash, look modes y bounds del timeline.
+- `home_layout.blood` — geometría compartida del Home y del frame final del intro.
+- `intro.blood` — renderer raw, ambiente, prelude, timeline, look/theme, convergencia y reduced motion.
+- `intro_tests.blood` — lockup (standard/compact/large), mixing/hash, look modes, input y bounds del timeline.
+- `tui_tests.blood` — layout del Home, reducer, panel/aprobación y tests headless.
 - [`docs/BRAND.md`](BRAND.md) — definición de marca FLM y microcopy.

@@ -27,13 +27,18 @@ Interfaz minimalista y oscura con identidad **Blood** (acento arterial `#DC1F3A`
 
 - **Un comando, un binario**: `flm` abre la TUI; `flm models`, `flm chat`, `flm agent` y `flm help`
   siguen disponibles para scripting.
-- **Intro animado Blood**: gota braille `⢿` con estela que cae, impacta con anillo radial y
+- **Intro animado Blood → Home**: gota braille `⢿` con estela que cae, impacta con anillo radial y
   chispas, y dispara el reveal radial del lockup braille de alta resolución (gota halftone/dither
   + `FLM` geométrico, responsive `74×10`/`60×8`/`46×6`) con easing y flash, gloss doble, onda
   braille animada, fondo de lluvia braille + motas, tagline escalonada `FLM 0.1.0 · Fast · Lean ·
-  Minimal`, hint y salida suave al menú (~3 s). Se omite con cualquier tecla,
-  `FLM_NO_INTRO=1` o `FLM_REDUCED_MOTION=1` (frame estático). Look/theme:
-  `FLM_INTRO_LOOK=braille|blocks|dots|ascii` y `FLM_INTRO_THEME=arterial|mono`.
+  Minimal` y hint (~4.2 s). En la fase final el ambiente se disipa, el logo sube y el menú, header
+  y statusline aparecen debajo hasta quedar idénticos al Home (sin modal), para un handoff sin
+  salto al entrar a la TUI. Se omite con cualquier tecla, `FLM_NO_INTRO=1` o
+  `FLM_REDUCED_MOTION=1` (Home estático). Look/theme: `FLM_INTRO_LOOK=braille|blocks|dots|ascii` y
+  `FLM_INTRO_THEME=arterial|mono`.
+- **Home sin modal**: lockup, tagline centrada, `MENU`, filas con descripción, divisores y keycaps
+  directamente sobre `#09090B` (comparte layout con el intro vía `home_layout.blood`); el
+  highlight de la gota pulsa en idle.
 - **Panel lateral + aprobación**: al escribir un archivo con `write_file` aparece un modal con el
   diff y `y` aprobar / `n` rechazar / `a` aprobar siempre en el turno; tras aprobar, el archivo se
   muestra en un panel lateral 60/40 (cuando `cols >= 108`) con header `✎ ruta +N −M [DIFF]`, diff
@@ -115,16 +120,17 @@ Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
 
 ### Flujo y pantallas
 
-![Menú principal de flm-harness con lockup braille FLM y card de opciones](docs/assets/home.png)
+![Home de flm-harness sin modal: lockup braille FLM, tagline centrada, menú y keycaps](docs/assets/home.png)
 
-- **Intro** (`~2.6 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva,
-  `FLM_REDUCED_MOTION=1` muestra el frame final estático): gota braille cayendo con estela →
-  impacto y onda radial → reveal radial con easing y flash → gloss sweep → onda braille →
-  tagline/hint → fade al menú.
+- **Intro** (`~4.2 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva,
+  `FLM_REDUCED_MOTION=1` muestra el Home final estático): gota braille cayendo con estela →
+  impacto, onda radial y chispas → reveal radial con easing y flash → gloss doble → onda braille y
+  ambiente → tagline/hint → **convergencia al Home** (logo sube, menú/header/status aparecen) →
+  hold breve idéntico al primer frame de la TUI.
 - **Menu**: `j/k` o `↑/↓` navega, `enter` entra, `space` activa/desactiva `write_file` /
-  `run_command`, `q` sale. Card con lockup braille grande responsive, filas con descripción
-  (`abrir chat`, `permitir escritura`, …), banda `select_bg` en la selección y keycaps de ayuda.
-  Opciones: Chat, Models, write_file, run_command, Clear transcript, Quit.
+  `run_command`, `q` sale. Home sin modal sobre el fondo, lockup braille responsive, filas con
+  descripción (`abrir chat`, `permitir escritura`, …), banda `select_bg` en la selección y
+  keycaps de ayuda. Opciones: Chat, Models, write_file, run_command, Clear transcript, Quit.
 - **Chat**: `enter` envía, `↑/↓` recorre el historial de prompts enviados (input vacío: último
   prompt; `↓` vuelve al borrador), `PgUp/PgDn` ±10 líneas, `Home`/`End` van al tope/final,
   `esc` vuelve al menú (o limpia el input), `ctrl+o` expande/colapsa outputs de tools, `Ctrl-C`
@@ -199,14 +205,17 @@ tools.blood         schemas y dispatch de read_file/list_dir/write_file/run_comm
 agent.blood         loop headless para `flm agent`
 tui_app.blood       TUI: estado, reducer, markdown renderer, panel/aprobación, draw, worker y ticker
 ascii_logo.blood    lockup braille FLM: geometría, halftone/dither, look modes y paleta
-intro.blood         renderer raw del intro (ambiente, decode, gloss doble, onda, tagline, look/tema)
+home_layout.blood   geometría compartida del Home (posiciones del lockup, tagline, menú y hints)
+intro.blood         renderer raw del intro (ambiente, decode, gloss doble, convergencia al Home)
 *_tests.blood       tests de config, router, tools, agent, TUI e intro
 ```
 
 El worker de red/tools corre en `scope` + `fork` y streamea `TuiMsg` a la UI por canal +
 `WakeChannel`. Un ticker ligero (`80 ms`) emite `TuiMsg.Tick`; el reducer solo pide `Redraw`
 cuando hay trabajo activo (o ~3 fps en Home para el pulso de la gota). El intro corre en raw antes
-de `tui.run` usando `terminal.Host` y `terminal.Screen` (diff encoder nativo).
+de `tui.run` usando `terminal.Host` y `terminal.Screen` (diff encoder nativo) y su frame final se
+calcula con el mismo `home_layout()` que dibuja Home, por lo que el relevo a la TUI no tiene salto
+de layout.
 
 ## Documentación
 

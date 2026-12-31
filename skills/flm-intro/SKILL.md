@@ -13,12 +13,17 @@ description: Tune or extend the Blood onboarding intro and ASCII lockup — brai
   dithering, deterministic `hash01`, `mix_rgb`, `wave_glyph`, `noise_pattern`, radial
   `reveal_rank`. Sizes: large `74×10` (`build_logo_large`), standard `60×8`, compact `46×6`.
 - `intro.blood` — raw alt-screen intro via `terminal.Host.open_options` + `terminal.Screen`
-  (diff encoder; 30 fps `FRAME_NS = 33_000_000`, `TOTAL_FRAMES = 90`, ~3 s). Paints ambient
+  (diff encoder; 30 fps `FRAME_NS = 33_000_000`, `TOTAL_FRAMES = 126`, ~4.2 s). Paints ambient
   background matrix/motes (`paint_background`, `paint_motes`), falling drop prelude + radial ring
-  + sparks (`paint_prelude`), cells via `paint_logo_cell` (double gloss, strong drop pulse),
-  wave rule, staggered tagline/hint, outro fade (`outro_mix`), reduced motion hold.
-- `docs/INTRO.md` — design, timeline, look/theme env and proposals table.
-- `intro_tests.blood` — lockup dimensions/cells, mixing/hash, look modes, mono tint, timeline bounds.
+  + sparks (`paint_prelude`), cells via `paint_logo_cell` (double gloss, strong drop pulse,
+  `settle` blend to Home colors), wave rule, staggered tagline/hint, then convergence to Home
+  (`CONVERGE_START=78`, `CONVERGE_END=104`) drawing header/status/menu via `paint_home_furniture`;
+  final hold 104–125 matches the first Home TUI frame; reduced motion shows that final frame.
+- `home_layout.blood` — `home_layout(rows, art_h, big)` shared Home/intro geometry (`logo_y`,
+  `tagline_y`, `divider_y`, `menu_label_y`, `menu_y`, `divider2_y`, `hints_y`, `top_gap`).
+- `docs/INTRO.md` — design, timeline, convergence, look/theme env and proposals table.
+- `intro_tests.blood` — lockup dimensions/cells, mixing/hash, look modes, mono tint, input filtering,
+  timeline bounds.
 
 ## Timeline (current)
 
@@ -28,10 +33,10 @@ description: Tune or extend the Blood onboarding intro and ASCII lockup — brai
 | 12 | impact: expanding dotted ring (16 frames), 28 sparks (28 frames), radial reveal starts |
 | 12–48 | radial reveal (`ease_out_cubic` of `LogoCell.rank`); noise on pending cells; 8-frame flash |
 | 26+ | braille wave rule fades in over 14 frames under the lockup |
-| 36–54 | diagonal gloss sweep #1 with `smoothstep`, `exp(-d²/5)·0.72` toward white |
-| 48+ | drop highlight pulse (`0.12 + 0.18·sin`), second counter-gloss 48–66, staggered tagline (50+) |
-| 58+ | hint `any key to skip` fade (8 frames) |
-| 78–89 | outro fade all colors toward `#09090B` before the menu |
+| 36–54 / 48–66 | diagonal gloss sweep #1 + counter-gloss #2, `exp(-d²/5)` toward white |
+| 48+ | drop highlight pulse (`0.12 + 0.18·sin`), staggered tagline (50+); hint (58+) |
+| 78–104 | convergence: ambient/hint/wave fade, logo+tagline move to `home_layout`, header/status/menu reveal (`home_reveal` from ct 0.34) |
+| 104–125 | final Home hold identical to first TUI Home frame |
 
 Look/theme env: `FLM_INTRO_LOOK=braille|blocks|dots|ascii` (glyph mapping via
 `glyph_for_pattern`), `FLM_INTRO_THEME=mono|arterial` (`tint_rgb` luminance-ramp in mono).
@@ -48,12 +53,13 @@ Look/theme env: `FLM_INTRO_LOOK=braille|blocks|dots|ascii` (glyph mapping via
 - Skip only on real key input via `intro_input_should_skip` (ignores focus/mouse/CSI reports and
   launch keys during the first 6 frames); `FLM_NO_INTRO=1` omits; `FLM_REDUCED_MOTION=1` shows
   the steady final frame for ~1.2 s and exits on timeout or key; non-TTY or too-small terminals
-  return early; `Host.size()` 0×0 falls back to 120×40. Intro sizes:
-  large `cols >= LARGE_W+6 && rows >= LARGE_H+7`, standard `cols >= LOGO_W+4 && rows >= LOGO_H+7`,
-  compact `cols >= COMPACT_W+2 && rows >= COMPACT_H+6`.
-- Home menu picks large lockup at `rows >= 40 && cols >= 86`, standard at `rows >= 36 && cols >= 70`,
-  else compact; keep `cols >= 86` aligned with the `74`-col card width. Home drop highlight pulses
-  on idle (`(spin % 4) == 0` redraw in `update(.Tick)`).
+  return early; `Host.size()` 0×0 falls back to 120×40.
+- Intro and Home both pick large lockup at `rows >= 40 && cols >= 86`, standard at
+  `rows >= 36 && cols >= 70`, else compact; Home is drawn without a modal/card directly on
+  `#09090B` and `home_layout()` is the single source of vertical positions. The final intro frame
+  must match the first Home TUI frame (tagline centered, header/status/menu revealed); verify by
+  diffing `FLM_REDUCED_MOTION=1` vs `FLM_NO_INTRO=1` captures. Home drop highlight pulses on idle
+  (`(spin % 4) == 0` redraw in `update(.Tick)`).
 - Keep `terminal.Screen.present`/`Host.show` diff loop; do not embed binary frame blobs.
 
 ## Proposals

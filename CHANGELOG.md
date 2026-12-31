@@ -8,6 +8,13 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
+- **Intro → Home sin modal** (`intro.blood`, `home_layout.blood`, `tui_app.blood`): timeline de
+  126 frames (~4.2 s) con fase de convergencia 78–104 y hold 104–125; el logo y la tagline se
+  mueven a su posición de Home, ambiente/hint/onda se apagan y aparecen header, divider, statusline,
+  menú y keycaps; el frame final coincide con el primer frame de la TUI. Home rediseñado sin
+  card/modal (contenido directo sobre `#09090B`, tagline centrada, filas no seleccionadas sobre
+  `base`) compartiendo `home_layout(rows, art_h, big)` con el intro; `FLM_REDUCED_MOTION=1` muestra
+  el Home final estático.
 - **Branding FLM** (`docs/BRAND.md`): **FLM = Fast · Lean · Minimal**; tagline unificada
   `FLM 0.1.0 · Fast · Lean · Minimal` en intro y Home, `FLM` en el lockup/README y `⢿ flm` en el
   header; paleta, lockup, voz y microcopy documentados. `flm help` abre con la marca.
@@ -23,7 +30,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - **Intro ambient pack + look/tema + Home animado**:
   - gota a 12 frames, impacto con anillo + 28 sparkles, lluvia braille de fondo (18 columnas),
     16 motas flotantes, gloss doble (arterial + contra-direccional), pulso más marcado, tagline
-    escalonada carácter por carácter y timeline de 90 frames (~3 s) con hold final;
+    escalonada carácter por carácter y convergencia posterior al Home (~4.2 s);
   - `FLM_INTRO_LOOK=braille|blocks|dots|ascii` (`glyph_for_pattern`) y
     `FLM_INTRO_THEME=arterial|mono` (`tint_rgb`); `FLM_REDUCED_MOTION=1` sigue mostrando el frame
     final estático;
@@ -35,8 +42,8 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - **Intro ASCII renovado** (`ascii_logo.blood`, `intro.blood`): preludio de gota braille `⢿` con
   estela e impacto/onda radial; reveal radial con easing y flash; lockup braille responsive
   (`74×10`/`60×8`/`46×6`); gloss sweep con `smoothstep`, onda braille animada, pulso de la gota,
-  fade de tagline/hint, outro fade al menú y `FLM_REDUCED_MOTION=1` (frame estático ~1.2 s);
-  78 frames (~2.6 s).
+  fade de tagline/hint y `FLM_REDUCED_MOTION=1` (frame estático ~1.2 s); extendido luego con la
+  convergencia al Home en la entrada «Intro → Home sin modal» (126 frames).
 - **Menú principal renovado** (`tui_app.blood`): lockup braille grande responsive (`74×10` en
   terminales amplios), filas con descripción alineada (`abrir chat`, `catálogo de modelos`,
   `permitir escritura`, …), selección con banda `select_bg`, checkboxes `[x]`/`[ ]` y pie con

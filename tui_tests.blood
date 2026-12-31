@@ -185,6 +185,23 @@ test "tui home renders braille lockup in big and compact layouts" {
     assert small.contains("catálogo de modelos")
 }
 
+test "home layout matches large and compact geometry" {
+    let hl = home_layout(48u64, 10u64, true)
+    assert hl.logo_y == 11u64
+    assert hl.tagline_y == 22u64
+    assert hl.divider_y == 24u64
+    assert hl.menu_label_y == 26u64
+    assert hl.menu_y == 28u64
+    assert hl.divider2_y == 35u64
+    assert hl.hints_y == 37u64
+    let cp = home_layout(24u64, 6u64, false)
+    assert cp.logo_y == 4u64
+    assert cp.tagline_y == 10u64
+    assert cp.menu_label_y == 12u64
+    assert cp.menu_y == 13u64
+    assert cp.hints_y == 19u64
+}
+
 test "diff builder reports add/remove counts and context" {
     let (diff, added, removed) = build_diff("a\nold\nc\n", "a\nnew\nc\n")
     assert added == 1u64
