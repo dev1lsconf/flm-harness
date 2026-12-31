@@ -3,6 +3,7 @@ namespace flm_harness
 pub struct TranscriptEntry {
     pub role: str
     pub text: str
+    pub meta: str = ""
 }
 
 @derive(Copy, Eq, Show)
@@ -159,9 +160,14 @@ pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
             flush_pending(mut s)
             s.busy = false
             s.tool_running = false
-            s.routed = routed_via
+            s.routed = routed_via.clone()
             s.last_ms = .Some(elapsed_ms)
             s.last_tokens = tokens
+            let meta = turn_meta(routed_via, elapsed_ms, tokens)
+            let n = s.transcript.len()
+            if meta.len() > 0u64 && n > 0u64 && s.transcript[n - 1u64].role == "assistant" {
+                s.transcript[n - 1u64].meta = meta
+            }
             s.status = if served_model.len() > 0 { "ready" } else { "ready" }
             s.scroll = 0u64
             tui.Action.Redraw
@@ -480,6 +486,7 @@ pub struct Rose {
     blue: ui.tokens.PackedColor
     mauve: ui.tokens.PackedColor
     yellow: ui.tokens.PackedColor
+    link: ui.tokens.PackedColor
     blood: ui.tokens.PackedColor
     border: ui.tokens.PackedColor
     border_focus: ui.tokens.PackedColor
@@ -503,6 +510,7 @@ priv fn rose() -> Rose {
         blue: ui.tokens.PackedColor.hex(0x52525bu32)
         mauve: ui.tokens.PackedColor.hex(0xd4d4d8u32)
         yellow: ui.tokens.PackedColor.hex(0xfbbf24u32)
+        link: ui.tokens.PackedColor.hex(0x7dd3fcu32)
         blood: ui.tokens.PackedColor.hex(0xdc1f3au32)
         border: ui.tokens.PackedColor.hex(0x27272au32)
         border_focus: ui.tokens.PackedColor.hex(0x52525bu32)
@@ -588,55 +596,129 @@ priv fn role_prefix(role: str) -> str {
     }
 }
 
+priv fn sw(s: str) -> u64 {
+    std.text.str_width(s)
+}
+
+priv fn fit_str(s: str, maxw: u64) -> str {
+    if maxw == 0u64 {
+        return ""
+    }
+    if sw(s) <= maxw {
+        return s.clone()
+    }
+    ui.tokens.fit(s, maxw, ui.tokens.Cut.Right)
+}
+
+priv fn line_bg(kind: str, c: Rose) -> ui.tokens.PackedColor {
+    match kind {
+        "you" => c.select_bg
+        "you_pad" => c.select_bg
+        "tool" => c.surface
+        "tool_body" => c.surface
+        "result" => c.surface
+        "hint" => c.surface
+        "code" => c.surface
+        "code_edge" => c.surface
+        "table" => c.surface
+        "card_edge" => c.surface
+        "error" => c.surface
+        "error_edge" => c.surface
+        _ => c.base
+    }
+}
+
 priv fn prefix_style(kind: str, c: Rose) -> tui.Style {
     match kind {
         "you" => tui.Style { foreground: c.lavender, bold: true }
         "assistant" => tui.Style { foreground: c.lavender, bold: true }
+        "pending" => tui.Style { foreground: c.lavender, bold: true }
         "tool" => tui.Style { foreground: c.subtext, bold: true }
+        "tool_body" => tui.Style { foreground: c.border_focus }
+        "error" => tui.Style { foreground: c.red, bold: true }
         "result" => tui.Style { foreground: c.overlay }
         "hint" => tui.Style { foreground: c.overlay, italic: true }
         "code" => tui.Style { foreground: c.border_focus }
-        "error" => tui.Style { foreground: c.red, bold: true }
         "system" => tui.Style { foreground: c.overlay }
-        "pending" => tui.Style { foreground: c.lavender, bold: true }
+        "meta" => tui.Style { foreground: c.overlay }
+        "table" => tui.Style { foreground: c.border_focus }
+        "you_pad" => tui.Style { foreground: c.text }
         _ => tui.Style { foreground: c.subtext }
     }
 }
 
 priv fn body_style(kind: str, c: Rose) -> tui.Style {
     match kind {
-        "you" => tui.Style { foreground: c.text }
-        "assistant" => tui.Style { foreground: c.text }
+        "you" => tui.Style { foreground: c.text, bold: true }
+        "you_pad" => tui.Style { foreground: c.text }
+        "assistant" => tui.Style { foreground: c.text, bold: true }
+        "pending" => tui.Style { foreground: c.lavender, bold: true }
         "tool" => tui.Style { foreground: c.text }
+        "tool_body" => tui.Style { foreground: c.text }
         "result" => tui.Style { foreground: c.subtext }
         "hint" => tui.Style { foreground: c.overlay, italic: true }
         "code" => tui.Style { foreground: c.peach }
-        "error" => tui.Style { foreground: c.red }
+        "error" => tui.Style { foreground: c.red, bold: true }
         "system" => tui.Style { foreground: c.overlay }
-        "pending" => tui.Style { foreground: c.text }
-        _ => tui.Style { foreground: c.text }
+        "meta" => tui.Style { foreground: c.overlay }
+        "table" => tui.Style { foreground: c.text }
+        _ => tui.Style { foreground: c.text, bold: true }
     }
 }
 
 priv fn span_style(kind: str, c: Rose) -> tui.Style {
     match kind {
-        "bold" => tui.Style { foreground: c.text, bold: true }
-        "code" => tui.Style { foreground: c.code_fg, background: c.code_bg }
+        "text" => tui.Style { foreground: c.text, bold: true }
+        "assistant" => tui.Style { foreground: c.text, bold: true }
+        "you" => tui.Style { foreground: c.text, bold: true }
+        "pending" => tui.Style { foreground: c.text, bold: true }
+        "bold" => tui.Style { foreground: c.lavender, bold: true }
+        "em" => tui.Style { foreground: c.peach, italic: true, bold: true }
+        "strike" => tui.Style { foreground: c.overlay, strike: true }
+        "link" => tui.Style { foreground: c.link, bold: true, underline: true }
+        "link_url" => tui.Style { foreground: c.overlay }
+        "code" => tui.Style { foreground: c.code_fg, background: c.code_bg, bold: true }
         "code_block" => tui.Style { foreground: c.peach }
-        "heading" => tui.Style { foreground: c.text, bold: true }
-        "heading_accent" => tui.Style { foreground: c.lavender, bold: true }
+        "code_border" => tui.Style { foreground: c.border_focus, bold: true }
+        "code_lang" => tui.Style { foreground: c.text, background: c.accent_dim, bold: true }
+        "diff_add" => tui.Style { foreground: c.teal, bold: true }
+        "diff_del" => tui.Style { foreground: c.red, bold: true }
+        "diff_hunk" => tui.Style { foreground: c.yellow, bold: true }
+        "diff_header" => tui.Style { foreground: c.subtext, bold: true }
+        "diff_note" => tui.Style { foreground: c.overlay, italic: true }
+        "heading_accent" => tui.Style { foreground: c.text, background: c.accent_dim, bold: true }
+        "heading" => tui.Style { foreground: c.yellow, bold: true }
         "heading_sub" => tui.Style { foreground: c.peach, bold: true }
+        "heading_mark" => tui.Style { foreground: c.lavender, bold: true }
+        "heading_rule" => tui.Style { foreground: c.accent_dim, bold: true }
         "bullet" => tui.Style { foreground: c.lavender, bold: true }
+        "bullet_sub" => tui.Style { foreground: c.peach, bold: true }
+        "quote" => tui.Style { foreground: c.subtext, italic: true }
+        "quote_border" => tui.Style { foreground: c.accent_dim, bold: true }
+        "table_rule" => tui.Style { foreground: c.border_focus }
+        "table_head" => tui.Style { foreground: c.yellow, bold: true }
+        "table_cell" => tui.Style { foreground: c.text, bold: true }
+        "table_pad" => tui.Style { foreground: c.text }
+        "card_border" => tui.Style { foreground: c.border_focus }
+        "card_border_run" => tui.Style { foreground: c.lavender, bold: true }
+        "tool_icon" => tui.Style { foreground: c.lavender, bold: true }
+        "tool_name" => tui.Style { foreground: c.text, bold: true }
+        "status_done" => tui.Style { foreground: c.teal, background: c.select_bg, bold: true }
+        "status_run" => tui.Style { foreground: c.lavender, background: c.select_bg, bold: true }
+        "result_arrow" => tui.Style { foreground: c.overlay }
+        "result" => tui.Style { foreground: c.subtext }
+        "hint" => tui.Style { foreground: c.overlay, italic: true }
+        "meta_clock" => tui.Style { foreground: c.lavender, bold: true }
+        "meta" => tui.Style { foreground: c.overlay }
+        "error" => tui.Style { foreground: c.red, bold: true }
+        "error_border" => tui.Style { foreground: c.red }
+        "error_label" => tui.Style { foreground: c.red, bold: true }
         "muted" => tui.Style { foreground: c.overlay }
         "subtext" => tui.Style { foreground: c.subtext }
         "overlay" => tui.Style { foreground: c.overlay }
-        "quote" => tui.Style { foreground: c.subtext, italic: true }
-        "cursor" => tui.Style { foreground: c.lavender, bold: true }
-        "error" => tui.Style { foreground: c.red }
         "system" => tui.Style { foreground: c.overlay }
-        "tool_name" => tui.Style { foreground: c.text, bold: true }
-        "result" => tui.Style { foreground: c.subtext }
-        _ => tui.Style { foreground: c.text }
+        "cursor" => tui.Style { foreground: c.lavender, bold: true }
+        _ => tui.Style { foreground: c.text, bold: true }
     }
 }
 
@@ -702,6 +784,38 @@ priv fn find_double_star(s: str, from: u64, to: u64) -> u64 {
     to
 }
 
+priv fn find_double_tilde(s: str, from: u64, to: u64) -> u64 {
+    let i: u64 = from
+    while i + 1u64 < to {
+        if s.byte(i) == 0x7Eu8 && s.byte(i + 1u64) == 0x7Eu8 {
+            return i
+        }
+        i += 1u64
+    }
+    to
+}
+
+priv fn find_single_star(s: str, from: u64, to: u64) -> u64 {
+    let i: u64 = from
+    while i < to {
+        if s.byte(i) == 0x2Au8 {
+            let next_star = i + 1u64 < to && s.byte(i + 1u64) == 0x2Au8
+            let prev_star = i > 0u64 && s.byte(i - 1u64) == 0x2Au8
+            if next_star {
+                i += 2u64
+                continue
+            }
+            if prev_star {
+                i += 1u64
+                continue
+            }
+            return i
+        }
+        i += 1u64
+    }
+    to
+}
+
 priv fn parse_inline(text: str, base: str) -> Vec<StyledSpan> {
     let out: Vec<StyledSpan> = []
     let n: u64 = text.len()
@@ -736,6 +850,59 @@ priv fn parse_inline(text: str, base: str) -> Vec<StyledSpan> {
                 continue
             }
             i += 2u64
+            continue
+        } else if b == 0x7Eu8 && i + 1u64 < n && text.byte(i + 1u64) == 0x7Eu8 {
+            let close: u64 = find_double_tilde(text, i + 2u64, n)
+            if close < n {
+                if i > chunk {
+                    out.push(StyledSpan { text: text[chunk..i].clone(), kind: base.clone() })
+                }
+                if close > i + 2u64 {
+                    out.push(StyledSpan { text: text[i + 2u64..close].clone(), kind: "strike" })
+                }
+                i = close + 2u64
+                chunk = i
+                continue
+            }
+            i += 2u64
+            continue
+        } else if b == 0x5Bu8 {
+            let rb: u64 = find_byte(text, i + 1u64, n, 0x5Du8)
+            if rb < n && rb + 2u64 < n && text.byte(rb + 1u64) == 0x28u8 {
+                let pend: u64 = find_byte(text, rb + 2u64, n, 0x29u8)
+                if pend < n {
+                    if i > chunk {
+                        out.push(StyledSpan { text: text[chunk..i].clone(), kind: base.clone() })
+                    }
+                    let label = text[i + 1u64..rb].clone()
+                    let url = text[rb + 2u64..pend].clone()
+                    if label.len() > 0u64 {
+                        out.push(StyledSpan { text: label.clone(), kind: "link" })
+                    }
+                    if url.len() > 0u64 && url != label {
+                        out.push(StyledSpan { text: " (", kind: "link_url" })
+                        out.push(StyledSpan { text: url, kind: "link_url" })
+                        out.push(StyledSpan { text: ")", kind: "link_url" })
+                    }
+                    i = pend + 1u64
+                    chunk = i
+                    continue
+                }
+            }
+            i += 1u64
+            continue
+        } else if b == 0x2Au8 && i + 1u64 < n && text.byte(i + 1u64) != 0x2Au8 {
+            let close: u64 = find_single_star(text, i + 1u64, n)
+            if close < n && close > i + 1u64 {
+                if i > chunk {
+                    out.push(StyledSpan { text: text[chunk..i].clone(), kind: base.clone() })
+                }
+                out.push(StyledSpan { text: text[i + 1u64..close].clone(), kind: "em" })
+                i = close + 1u64
+                chunk = i
+                continue
+            }
+            i += 1u64
             continue
         }
         i += 1u64
@@ -898,7 +1065,330 @@ struct MdStyle {
     cont_prefix: str
 }
 
-priv fn render_markdown(text: str, style: MdStyle, body_cols: u64) -> Vec<DisplayLine> {
+priv fn plain_inline(text: str, base: str) -> str {
+    let sp = parse_inline(text, base)
+    spans_body(sp.view_of())
+}
+
+priv fn diff_kind(line: str) -> str {
+    if line.starts_with("diff ") || line.starts_with("index ") || line.starts_with("--- ")
+        || line.starts_with("+++ ") || line.starts_with("new file") || line.starts_with("deleted file")
+        || line.starts_with("similarity") || line.starts_with("rename") {
+        return "diff_header"
+    }
+    if line.len() == 0u64 {
+        return "code_block"
+    }
+    let b: u8 = line.byte(0)
+    if line.starts_with("@@") {
+        return "diff_hunk"
+    }
+    if b == 0x2Bu8 {
+        return "diff_add"
+    }
+    if b == 0x2Du8 {
+        return "diff_del"
+    }
+    if b == 0x5Cu8 {
+        return "diff_note"
+    }
+    "code_block"
+}
+
+priv fn emit_code_top(mut w: MdOut, lang: str, line_w: u64) {
+    let label = if lang.len() > 0u64 { lang.clone() } else { "code" }
+    let lead_w: u64 = 2u64
+    let max_label = if line_w > lead_w + 6u64 { line_w - lead_w - 6u64 } else { 1u64 }
+    let fitted = fit_str(label, max_label)
+    let badge = " ${fitted} "
+    let used = lead_w + sw(badge)
+    let fill = if line_w > 2u64 && used < line_w - 2u64 { line_w - 2u64 - used } else { 1u64 }
+    let dashes = repeat_text("─", fill)
+    let spans: Vec<StyledSpan> = [
+        StyledSpan { text: "┌─", kind: "code_border" }
+        StyledSpan { text: badge.clone(), kind: "code_lang" }
+        StyledSpan { text: dashes.clone(), kind: "code_border" }
+    ]
+    let body = "┌─${badge}${dashes}"
+    w.emit("  ", body, "code_edge", spans, false)
+}
+
+priv fn emit_code_bottom(mut w: MdOut, line_w: u64) {
+    let dashes_n: u64 = if line_w > 3u64 { line_w - 3u64 } else { 1u64 }
+    let dashes = repeat_text("─", dashes_n)
+    let spans: Vec<StyledSpan> = [
+        StyledSpan { text: "└", kind: "code_border" }
+        StyledSpan { text: dashes.clone(), kind: "code_border" }
+    ]
+    let body = "└${dashes}"
+    w.emit("  ", body, "code_edge", spans, false)
+}
+
+priv fn emit_heading(mut w: MdOut, raw: str, lvl: u64) {
+    let lead: u64 = leading_spaces(raw)
+    let start: u64 = lead + lvl + 1u64
+    let rest = if start < raw.len() { raw[start..raw.len()].clone() } else { "" }
+    if lvl == 1u64 {
+        let spans: Vec<StyledSpan> = [StyledSpan { text: "▌", kind: "heading_mark" }]
+        spans.push(StyledSpan { text: " ", kind: "heading_accent" })
+        for sp in parse_inline(rest, "heading_accent") {
+            spans.push(sp.clone())
+        }
+        spans.push(StyledSpan { text: " ", kind: "heading_accent" })
+        w.emit_wrapped(spans, w.body_cols, w.kind.clone())
+        let rule = repeat_text("━", w.body_cols + 2u64)
+        let rspans: Vec<StyledSpan> = [StyledSpan { text: rule.clone(), kind: "heading_rule" }]
+        w.emit("", rule, w.kind.clone(), rspans, false)
+    } else if lvl == 2u64 {
+        let spans: Vec<StyledSpan> = [StyledSpan { text: "▌ ", kind: "heading_mark" }]
+        for sp in parse_inline(rest, "heading") {
+            spans.push(sp.clone())
+        }
+        w.emit_wrapped(spans, w.body_cols, w.kind.clone())
+    } else {
+        let marker = if lvl == 3u64 { "▸ " } else { "· " }
+        let spans: Vec<StyledSpan> = [StyledSpan { text: marker.clone(), kind: "heading_mark" }]
+        for sp in parse_inline(rest, "heading_sub") {
+            spans.push(sp.clone())
+        }
+        w.emit_wrapped(spans, w.body_cols, w.kind.clone())
+    }
+}
+
+priv fn is_table_row(raw: str) -> bool {
+    let t = raw.trim()
+    if t.len() < 2u64 {
+        return false
+    }
+    let pipes: u64 = 0u64
+    for i in 0..t.len() {
+        if t.byte(i) == 0x7Cu8 {
+            pipes += 1u64
+        }
+    }
+    pipes >= 1u64 && pipes <= 64u64
+}
+
+priv fn split_table_row(raw: str) -> Vec<str> {
+    let t = raw.trim()
+    let n: u64 = t.len()
+    let inner = if n > 0u64 && t.byte(0) == 0x7Cu8 {
+        if n > 1u64 { t[1u64..n].clone() } else { "" }
+    } else {
+        t.clone()
+    }
+    let m: u64 = inner.len()
+    let body = if m > 0u64 && inner.byte(m - 1u64) == 0x7Cu8 {
+        if m > 1u64 { inner[0u64..m - 1u64].clone() } else { "" }
+    } else {
+        inner.clone()
+    }
+    let out: Vec<str> = []
+    for cell in body.split("|") {
+        out.push(cell.trim().clone())
+    }
+    out
+}
+
+priv fn is_table_sep(raw: str) -> bool {
+    let cells = split_table_row(raw)
+    if cells.len() == 0u64 {
+        return false
+    }
+    for cell in cells {
+        let t = cell.trim()
+        if t.len() == 0u64 {
+            return false
+        }
+        let dashes: u64 = 0u64
+        for i in 0..t.len() {
+            let b: u8 = t.byte(i)
+            if b == 0x2Du8 {
+                dashes += 1u64
+            } else if b != 0x3Au8 && b != 0x20u8 {
+                return false
+            }
+        }
+        if dashes == 0u64 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn table_align(cell: str) -> u64 {
+    let t = cell.trim()
+    let n: u64 = t.len()
+    if n == 0u64 {
+        return 0u64
+    }
+    let left: bool = t.byte(0) == 0x3Au8
+    let right: bool = t.byte(n - 1u64) == 0x3Au8
+    if left && right {
+        return 2u64
+    }
+    if right {
+        return 1u64
+    }
+    0u64
+}
+
+priv fn table_cell_segments(cell: str, base: str, width: u64) -> Vec<Vec<StyledSpan>> {
+    let w: u64 = if width < 1u64 { 1u64 } else { width }
+    let spans = parse_inline(cell, base)
+    wrap_spans(spans, w)
+}
+
+priv fn table_rule_text(widths: Vec<u64>, left: str, join: str, right: str) -> str {
+    let s = "${left}─"
+    let n = widths.len()
+    for c in 0..n {
+        s.push(repeat_text("─", widths[c]))
+        if c + 1u64 == n {
+            s.push("─${right}")
+        } else {
+            s.push("─${join}─")
+        }
+    }
+    s
+}
+
+priv fn push_table_rule(mut out: Vec<DisplayLine>, widths: Vec<u64>, left: str, join: str, right: str) {
+    let text = table_rule_text(widths, left, join, right)
+    let spans: Vec<StyledSpan> = [StyledSpan { text: text.clone(), kind: "table_rule" }]
+    out.push(DisplayLine { prefix: "  ", body: text, kind: "table", spans })
+}
+
+priv fn table_line(segs: Vec<Vec<Vec<StyledSpan>>>, widths: Vec<u64>, aligns: Vec<u64>, line_idx: u64) -> Vec<StyledSpan> {
+    let line_spans: Vec<StyledSpan> = [StyledSpan { text: "│ ", kind: "table_rule" }]
+    let n = widths.len()
+    for c in 0..n {
+        let w = widths[c]
+        let has_seg: bool = line_idx < segs[c].len()
+        let plain = if has_seg { spans_body(segs[c][line_idx].view_of()) } else { "" }
+        let pw: u64 = sw(plain)
+        let pad: u64 = if w > pw { w - pw } else { 0u64 }
+        let align = aligns[c]
+        let left_pad: u64 = if align == 1u64 { pad } else if align == 2u64 { pad / 2u64 } else { 0u64 }
+        let right_pad: u64 = pad - left_pad
+        if left_pad > 0u64 {
+            line_spans.push(StyledSpan { text: spaces(left_pad), kind: "table_pad" })
+        }
+        if has_seg {
+            let seg_len = segs[c][line_idx].len()
+            for k in 0..seg_len {
+                let sp = segs[c][line_idx][k]
+                line_spans.push(StyledSpan { text: sp.text.clone(), kind: sp.kind.clone() })
+            }
+        }
+        if right_pad > 0u64 {
+            line_spans.push(StyledSpan { text: spaces(right_pad), kind: "table_pad" })
+        }
+        if c + 1u64 == n {
+            line_spans.push(StyledSpan { text: " │", kind: "table_rule" })
+        } else {
+            line_spans.push(StyledSpan { text: " │ ", kind: "table_rule" })
+        }
+    }
+    line_spans
+}
+
+priv fn push_table_row(mut out: Vec<DisplayLine>, row: Vec<str>, base: str, widths: Vec<u64>, aligns: Vec<u64>) {
+    let ncols = widths.len()
+    let segs: Vec<Vec<Vec<StyledSpan>>> = []
+    let height: u64 = 1u64
+    for c in 0..ncols {
+        let cell = if c < row.len() { row[c].clone() } else { "" }
+        let s = table_cell_segments(cell, base, widths[c])
+        if s.len() > height {
+            height = s.len()
+        }
+        segs.push(move s)
+    }
+    for li in 0..height {
+        let line_spans = table_line(segs, widths, aligns, li)
+        let body = spans_body(line_spans.view_of())
+        out.push(DisplayLine { prefix: "  ", body, kind: "table", spans: line_spans })
+    }
+}
+
+priv fn build_table(lines_in: Vec<str>, start: u64, max_w: u64) -> (Vec<DisplayLine>, u64) {
+    let out: Vec<DisplayLine> = []
+    let header = split_table_row(lines_in[start])
+    let ncols = header.len()
+    let sep_cells = split_table_row(lines_in[start + 1u64])
+    let aligns: Vec<u64> = []
+    for c in 0..ncols {
+        if c < sep_cells.len() {
+            aligns.push(table_align(sep_cells[c].clone()))
+        } else {
+            aligns.push(0u64)
+        }
+    }
+    let rows: Vec<Vec<str>> = []
+    let idx: u64 = start + 2u64
+    while idx < lines_in.len() && is_table_row(lines_in[idx]) && !is_table_sep(lines_in[idx]) {
+        let cells = split_table_row(lines_in[idx])
+        let norm: Vec<str> = []
+        for c in 0..ncols {
+            if c < cells.len() { norm.push(cells[c].clone()) } else { norm.push("") }
+        }
+        rows.push(move norm)
+        idx += 1u64
+    }
+    let widths: Vec<u64> = []
+    for _c in 0..ncols {
+        widths.push(1u64)
+    }
+    for c in 0..ncols {
+        let hw: u64 = sw(plain_inline(header[c].clone(), "table_head"))
+        if hw > widths[c] {
+            widths[c] = hw
+        }
+    }
+    for r in 0..rows.len() {
+        for c in 0..ncols {
+            let cw: u64 = sw(plain_inline(rows[r][c].clone(), "table_cell"))
+            if cw > widths[c] {
+                widths[c] = cw
+            }
+        }
+    }
+    let overhead: u64 = 3u64 * ncols + 1u64
+    let available: u64 = max_w - overhead
+    let total: u64 = 0u64
+    for c in 0..ncols {
+        total += widths[c]
+    }
+    while total > available {
+        let widest: u64 = 0u64
+        let ww: u64 = 0u64
+        for c in 0..ncols {
+            if widths[c] > ww {
+                ww = widths[c]
+                widest = c
+            }
+        }
+        if ww <= 1u64 {
+            break
+        }
+        widths[widest] -= 1u64
+        total -= 1u64
+    }
+    push_table_rule(mut out, widths, "┌", "┬", "┐")
+    push_table_row(mut out, header, "table_head", widths, aligns)
+    push_table_rule(mut out, widths, "├", "┼", "┤")
+    for r in 0..rows.len() {
+        push_table_row(mut out, rows[r].clone(), "table_cell", widths, aligns)
+        if r + 1u64 < rows.len() {
+            push_table_rule(mut out, widths, "├", "┼", "┤")
+        }
+    }
+    push_table_rule(mut out, widths, "└", "┴", "┘")
+    (out, idx)
+}
+
+priv fn render_markdown(text: str, style: MdStyle, body_cols: u64, line_w: u64) -> Vec<DisplayLine> {
     let w = MdOut {
         lines: []
         first: true
@@ -908,20 +1398,38 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64) -> Vec<Displa
         cont_prefix: style.cont_prefix.clone()
         body_cols: body_cols
     }
+    let src = text.split("\n")
     let in_code = false
-    for raw in text.split("\n") {
+    let lang = ""
+    let i: u64 = 0u64
+    while i < src.len() {
+        let raw = src[i].clone()
         let t = raw.trim()
-        if t.starts_with("```") {
-            in_code = !in_code
-            continue
-        }
         if in_code {
-            let spans: Vec<StyledSpan> = [StyledSpan { text: raw.clone(), kind: "code_block" }]
+            if t.starts_with("```") {
+                emit_code_bottom(mut w, line_w)
+                in_code = false
+                lang = ""
+                i += 1u64
+                continue
+            }
+            let dk = if lang == "diff" || lang == "patch" { diff_kind(raw) } else { "code_block" }
+            let spans: Vec<StyledSpan> = [StyledSpan { text: raw.clone(), kind: dk }]
             let wrapped = wrap_spans(spans, w.body_cols)
             for seg in wrapped {
                 let body = spans_body(seg.view_of())
                 w.emit("  │ ", body, "code", seg, false)
             }
+            i += 1u64
+            continue
+        }
+        if t.starts_with("```") {
+            let info = if t.len() > 3u64 { t[3u64..t.len()].trim().clone() } else { "" }
+            let parts = info.split(" ")
+            lang = if parts.len() > 0u64 && parts[0].len() > 0u64 { parts[0].clone() } else { "" }
+            in_code = true
+            emit_code_top(mut w, lang, line_w)
+            i += 1u64
             continue
         }
         if raw.len() == 0u64 || t.len() == 0u64 {
@@ -929,43 +1437,65 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64) -> Vec<Displa
                 let empty: Vec<StyledSpan> = []
                 w.emit("", "", w.kind.clone(), empty, true)
             }
+            i += 1u64
             continue
         }
+        if i + 1u64 < src.len() && is_table_row(raw) && is_table_sep(src[i + 1u64]) {
+            let ncols = split_table_row(raw).len()
+            let max_w: u64 = if line_w > 2u64 { line_w - 2u64 } else { 2u64 }
+            let overhead: u64 = 3u64 * ncols + 1u64
+            if ncols > 0u64 && max_w >= overhead + ncols {
+                let (table_lines, next_i) = build_table(src, i, max_w)
+                w.first = false
+                w.last_blank = false
+                for l in move table_lines {
+                    w.lines.push(move l)
+                }
+                i = next_i
+                continue
+            }
+        }
         if is_hr(raw) {
-            let text_line = repeat_text("─", w.body_cols)
-            let spans: Vec<StyledSpan> = [StyledSpan { text: text_line.clone(), kind: "muted" }]
+            let text_line = repeat_text("─", w.body_cols + 2u64)
+            let spans: Vec<StyledSpan> = [StyledSpan { text: text_line.clone(), kind: "heading_rule" }]
             w.emit("", text_line, w.kind.clone(), spans, false)
+            i += 1u64
             continue
         }
         let lvl = heading_level(raw)
         if lvl > 0u64 {
-            let lead = leading_spaces(raw)
-            let start = lead + lvl + 1u64
-            let rest = if start < raw.len() { raw[start..raw.len()].clone() } else { "" }
-            let hk = if lvl == 1u64 { "heading_accent" } else if lvl == 2u64 { "heading" } else { "heading_sub" }
-            let spans = parse_inline(rest, hk)
-            w.emit_wrapped(spans, w.body_cols, w.kind.clone())
+            emit_heading(mut w, raw, lvl)
+            i += 1u64
             continue
         }
-        let lead = leading_spaces(raw)
+        let lead: u64 = leading_spaces(raw)
         if lead + 2u64 <= raw.len() && raw.byte(lead) == 0x3Eu8 && raw.byte(lead + 1u64) == 0x20u8 {
             let rest = raw[lead + 2u64..raw.len()].clone()
             let content = parse_inline(rest, "quote")
-            let width = if w.body_cols > 4u64 { w.body_cols - 2u64 } else { 2u64 }
+            let width: u64 = if w.body_cols > 4u64 { w.body_cols - 4u64 } else { 2u64 }
             let wrapped = wrap_spans(content, width)
             for seg in wrapped {
-                let line_spans: Vec<StyledSpan> = [StyledSpan { text: "│ ", kind: "muted" }]
+                let line_spans: Vec<StyledSpan> = [StyledSpan { text: "▌ ", kind: "quote_border" }]
                 for k in 0..seg.len() {
                     line_spans.push(StyledSpan { text: seg[k].text.clone(), kind: seg[k].kind.clone() })
                 }
                 let body = spans_body(line_spans.view_of())
                 w.emit("", body, w.kind.clone(), line_spans, false)
             }
+            i += 1u64
             continue
         }
         let (mlead, mcs, marker) = list_marker(raw)
         if marker.len() > 0u64 {
-            let indent: u64 = if marker == "• " { mlead + 2u64 } else { mcs }
+            let ordered: bool = marker != "• "
+            let glyph: str = if ordered {
+                marker.clone()
+            } else if mlead >= 2u64 {
+                "▸ "
+            } else {
+                "● "
+            }
+            let indent: u64 = if ordered { mcs } else { mlead + 2u64 }
             let width: u64 = if w.body_cols > indent + 4u64 { w.body_cols - indent } else { 4u64 }
             let content = parse_inline(raw[mcs..raw.len()].clone(), "text")
             let wrapped = wrap_spans(content, width)
@@ -976,7 +1506,8 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64) -> Vec<Displa
                     if mlead > 0u64 {
                         line_spans.push(StyledSpan { text: spaces(mlead), kind: "muted" })
                     }
-                    line_spans.push(StyledSpan { text: marker.clone(), kind: "bullet" })
+                    let bkind = if ordered || mlead < 2u64 { "bullet" } else { "bullet_sub" }
+                    line_spans.push(StyledSpan { text: glyph.clone(), kind: bkind })
                     for k in 0..seg.len() {
                         line_spans.push(StyledSpan { text: seg[k].text.clone(), kind: seg[k].kind.clone() })
                     }
@@ -992,102 +1523,199 @@ priv fn render_markdown(text: str, style: MdStyle, body_cols: u64) -> Vec<Displa
                     w.emit("", body, w.kind.clone(), line_spans, false)
                 }
             }
+            i += 1u64
             continue
         }
         let spans = parse_inline(raw, "text")
         w.emit_wrapped(spans, w.body_cols, w.kind.clone())
+        i += 1u64
+    }
+    if in_code {
+        emit_code_bottom(mut w, line_w)
     }
     w.lines
 }
 
+priv fn card_top_spans(title: str, running: bool, spinner: str, line_w: u64) -> Vec<StyledSpan> {
+    let badge = if running { "${spinner} running" } else { "✓ done" }
+    let status_kind = if running { "status_run" } else { "status_done" }
+    let edge_kind = if running { "card_border_run" } else { "card_border" }
+    let badge_text = " ${badge} "
+    let fixed: u64 = 5u64 + 1u64 + 1u64 + sw(badge_text)
+    let fitted = if line_w > fixed { fit_str(title, line_w - fixed) } else { "" }
+    let used: u64 = 5u64 + sw(fitted) + 1u64 + sw(badge_text)
+    let fill: u64 = if line_w > used { line_w - used } else { 1u64 }
+    [
+        StyledSpan { text: "╭─ ", kind: edge_kind.clone() }
+        StyledSpan { text: "● ", kind: "tool_icon" }
+        StyledSpan { text: fitted, kind: "tool_name" }
+        StyledSpan { text: " ", kind: edge_kind.clone() }
+        StyledSpan { text: repeat_text("─", fill), kind: edge_kind.clone() }
+        StyledSpan { text: badge_text, kind: status_kind.clone() }
+    ]
+}
+
+priv fn build_tool_card(text: str, running: bool, spin: u64, expand: bool, body_cols: u64, line_w: u64) -> Vec<DisplayLine> {
+    let out: Vec<DisplayLine> = []
+    let parts = text.split("\n")
+    let header = if parts.len() > 0u64 { parts[0].clone() } else { "" }
+    let spinner = tui.kit.spinner_glyph(spin)
+    let top_spans = card_top_spans(header, running, spinner, line_w)
+    let top_body = spans_body(top_spans.view_of())
+    out.push(DisplayLine { prefix: "", body: top_body, kind: "card_edge", spans: top_spans })
+    let content_w: u64 = if body_cols > 2u64 { body_cols - 2u64 } else { 2u64 }
+    if expand {
+        let total: u64 = if parts.len() > 1u64 { parts.len() - 1u64 } else { 0u64 }
+        let cap: u64 = if total < 400u64 { total } else { 400u64 }
+        let j: u64 = 0u64
+        let first_arrow: bool = true
+        while j < cap {
+            let raw_line = parts[j + 1u64].clone()
+            let wrapped = wrap_line(raw_line, content_w)
+            for wstr in wrapped {
+                let arrow = if first_arrow { "  ⎿ " } else { "    " }
+                let spans: Vec<StyledSpan> = [
+                    StyledSpan { text: "${arrow}", kind: "result_arrow" }
+                    StyledSpan { text: wstr.clone(), kind: "result" }
+                ]
+                out.push(DisplayLine { prefix: "│ ", body: "${arrow}${wstr}", kind: "tool_body", spans })
+                first_arrow = false
+            }
+            j += 1u64
+        }
+        if total > cap {
+            let extra: u64 = total - cap
+            let hint = "  … +${extra} lines truncated"
+            let spans: Vec<StyledSpan> = [StyledSpan { text: hint.clone(), kind: "hint" }]
+            out.push(DisplayLine { prefix: "│ ", body: hint, kind: "tool_body", spans })
+        }
+    } else {
+        let first_out = ""
+        let oi: u64 = 1u64
+        while oi < parts.len() && first_out.len() == 0u64 {
+            let cand = parts[oi].trim()
+            if cand.len() > 0u64 {
+                first_out = "${cand}"
+            }
+            oi += 1u64
+        }
+        if first_out.len() > 0u64 {
+            let wrapped = wrap_line(first_out, content_w)
+            let fi: u64 = 0u64
+            for wstr in wrapped {
+                let arrow = if fi == 0u64 { "  ⎿ " } else { "    " }
+                let spans: Vec<StyledSpan> = [
+                    StyledSpan { text: "${arrow}", kind: "result_arrow" }
+                    StyledSpan { text: wstr.clone(), kind: "result" }
+                ]
+                out.push(DisplayLine { prefix: "│ ", body: "${arrow}${wstr}", kind: "tool_body", spans })
+                fi += 1u64
+            }
+        }
+        let output_lines: u64 = if parts.len() > 1u64 { parts.len() - 1u64 } else { 0u64 }
+        if output_lines > 1u64 {
+            let extra: u64 = output_lines - 1u64
+            let hint = "  … +${extra} lines  ·  ctrl+o to expand"
+            let spans: Vec<StyledSpan> = [StyledSpan { text: hint.clone(), kind: "hint" }]
+            out.push(DisplayLine { prefix: "│ ", body: hint, kind: "tool_body", spans })
+        }
+    }
+    let bfill: u64 = if line_w > 2u64 { line_w - 1u64 } else { 1u64 }
+    let bottom_spans: Vec<StyledSpan> = [
+        StyledSpan { text: "╰", kind: "card_border" }
+        StyledSpan { text: repeat_text("─", bfill), kind: "card_border" }
+    ]
+    let bottom_body = spans_body(bottom_spans.view_of())
+    out.push(DisplayLine { prefix: "", body: bottom_body, kind: "card_edge", spans: bottom_spans })
+    out
+}
+
+priv fn build_error_card(text: str, body_cols: u64, line_w: u64) -> Vec<DisplayLine> {
+    let out: Vec<DisplayLine> = []
+    let label = "✗ error"
+    let fixed: u64 = 3u64 + sw(label) + 1u64
+    let fill: u64 = if line_w > fixed { line_w - fixed } else { 1u64 }
+    let top_spans: Vec<StyledSpan> = [
+        StyledSpan { text: "╭─ ", kind: "error_border" }
+        StyledSpan { text: label.clone(), kind: "error_label" }
+        StyledSpan { text: " ", kind: "error_border" }
+        StyledSpan { text: repeat_text("─", fill), kind: "error_border" }
+    ]
+    let top_body = spans_body(top_spans.view_of())
+    out.push(DisplayLine { prefix: "", body: top_body, kind: "error_edge", spans: top_spans })
+    let content_w: u64 = if body_cols > 2u64 { body_cols - 2u64 } else { 2u64 }
+    let wrapped = wrap_line(text, content_w)
+    for wstr in wrapped {
+        let spans: Vec<StyledSpan> = if wstr.len() > 0u64 {
+            [StyledSpan { text: wstr.clone(), kind: "error" }]
+        } else {
+            []
+        }
+        out.push(DisplayLine { prefix: "│ ", body: wstr.clone(), kind: "error", spans })
+    }
+    let bfill: u64 = if line_w > 2u64 { line_w - 1u64 } else { 1u64 }
+    let bottom_spans: Vec<StyledSpan> = [
+        StyledSpan { text: "╰", kind: "error_border" }
+        StyledSpan { text: repeat_text("─", bfill), kind: "error_border" }
+    ]
+    let bottom_body = spans_body(bottom_spans.view_of())
+    out.push(DisplayLine { prefix: "", body: bottom_body, kind: "error_edge", spans: bottom_spans })
+    out
+}
+
 pub fn build_display(s: TuiState, cols: u64) -> Vec<DisplayLine> {
     let lines: Vec<DisplayLine> = []
-    let body_cols: u64 = if cols > 14u64 { cols - 12u64 } else { 2u64 }
+    let line_w: u64 = if cols > 10u64 { cols - 8u64 } else { 4u64 }
+    let body_cols: u64 = if line_w > 4u64 { line_w - 4u64 } else { 2u64 }
+    let inner_w: u64 = if body_cols > 2u64 { body_cols + 2u64 } else { 4u64 }
     let idx: u64 = 0u64
-    let prev: str = ""
     for e in s.transcript {
-        if idx > 0u64 && !(e.role == "tool" && prev == "tool") {
+        if idx > 0u64 {
             let empty_spans: Vec<StyledSpan> = []
             lines.push(DisplayLine { prefix: "", body: "", kind: "spacer", spans: empty_spans })
         }
         if e.role == "tool" {
-            let parts = e.text.split("\n")
-            let header = if parts.len() > 0u64 { "${parts[0]}" } else { "" }
-            let running = s.tool_running && idx + 1u64 == s.transcript.len()
-            let tprefix = if running { "${tui.kit.spinner_glyph(s.spin)} " } else { "⏺ " }
-            if s.expand_tools {
-                let hs: Vec<StyledSpan> = [StyledSpan { text: header.clone(), kind: "tool_name" }]
-                let hwrapped = wrap_spans(hs, body_cols)
-                let hi = 0u64
-                for seg in move hwrapped {
-                    let p = if hi == 0u64 { tprefix.clone() } else { "  " }
-                    let body = spans_body(seg.view_of())
-                    lines.push(DisplayLine { prefix: p, body, kind: "tool", spans: seg.clone() })
-                    hi += 1u64
-                }
-                if parts.len() > 1u64 {
-                    let out_lines: Vec<str> = []
-                    let oi: u64 = 1u64
-                    while oi < parts.len() {
-                        out_lines.push(parts[oi].clone())
-                        oi += 1u64
-                    }
-                    let total = out_lines.len()
-                    let cap: u64 = if total < 400u64 { total } else { 400u64 }
-                    let j: u64 = 0u64
-                    let wj: u64 = 0u64
-                    for raw_line in out_lines {
-                        if j < cap {
-                            let spans: Vec<StyledSpan> = [StyledSpan { text: raw_line.clone(), kind: "result" }]
-                            let wrapped = wrap_spans(spans, body_cols)
-                            for seg in move wrapped {
-                                let p = if wj == 0u64 { "  ⎿ " } else { "    " }
-                                let body = spans_body(seg.view_of())
-                                lines.push(DisplayLine { prefix: p, body, kind: "result", spans: seg.clone() })
-                                wj += 1u64
-                            }
-                        }
-                        j += 1u64
-                    }
-                    if total > cap {
-                        let empty_spans: Vec<StyledSpan> = []
-                        lines.push(DisplayLine { prefix: "    ", body: "… +${total - cap} lines truncated", kind: "hint", spans: empty_spans })
-                    }
-                }
-            } else {
-                let first_out = ""
-                let oi: u64 = 1u64
-                while oi < parts.len() && first_out.len() == 0u64 {
-                    let cand = parts[oi].trim()
-                    if cand.len() > 0u64 {
-                        first_out = "${cand}"
-                    }
-                    oi += 1u64
-                }
-                let spans: Vec<StyledSpan> = []
-                spans.push(StyledSpan { text: header.clone(), kind: "tool_name" })
-                if first_out.len() > 0u64 {
-                    spans.push(StyledSpan { text: "  ⎿ ", kind: "overlay" })
-                    spans.push(StyledSpan { text: first_out.clone(), kind: "subtext" })
-                }
-                let wrapped = wrap_spans(spans, body_cols)
-                let hi = 0u64
-                for seg in move wrapped {
-                    let p = if hi == 0u64 { tprefix.clone() } else { "  " }
-                    let body = spans_body(seg.view_of())
-                    lines.push(DisplayLine { prefix: p, body, kind: "tool", spans: seg.clone() })
-                    hi += 1u64
-                }
-                let output_lines: u64 = if parts.len() > 1u64 { parts.len() - 1u64 } else { 0u64 }
-                if output_lines > 1u64 {
-                    let extra: u64 = output_lines - 1u64
-                    let empty_spans: Vec<StyledSpan> = []
-                    lines.push(DisplayLine { prefix: "  ", body: "… +${extra} lines  ·  ctrl+o to expand", kind: "hint", spans: empty_spans })
-                }
+            let running: bool = s.tool_running && idx + 1u64 == s.transcript.len()
+            let card = build_tool_card(e.text, running, s.spin, s.expand_tools, body_cols, line_w)
+            for l in move card {
+                lines.push(move l)
             }
         } else if e.role == "assistant" {
-            let md_lines = render_markdown(e.text, MdStyle { kind: "assistant", first_prefix: "⏺ ", cont_prefix: "  " }, body_cols)
+            let md_lines = render_markdown(e.text, MdStyle { kind: "assistant", first_prefix: "⏺ ", cont_prefix: "  " }, body_cols, line_w)
             for l in move md_lines {
+                lines.push(move l)
+            }
+            if e.meta.len() > 0u64 {
+                let spans: Vec<StyledSpan> = [
+                    StyledSpan { text: "◷ ", kind: "meta_clock" }
+                    StyledSpan { text: e.meta.clone(), kind: "meta" }
+                ]
+                let wrapped = wrap_spans(spans, body_cols)
+                for seg in move wrapped {
+                    let body = spans_body(seg.view_of())
+                    lines.push(DisplayLine { prefix: "  ", body, kind: "meta", spans: seg })
+                }
+            }
+        } else if e.role == "you" {
+            let empty_spans: Vec<StyledSpan> = []
+            lines.push(DisplayLine { prefix: "", body: "", kind: "you_pad", spans: empty_spans })
+            let wrapped = wrap_line(e.text, inner_w)
+            let i: u64 = 0u64
+            for wstr in wrapped {
+                let p = if i == 0u64 { "❯ " } else { "  " }
+                let spans: Vec<StyledSpan> = if wstr.len() > 0u64 {
+                    [StyledSpan { text: wstr.clone(), kind: "you" }]
+                } else {
+                    []
+                }
+                lines.push(DisplayLine { prefix: p, body: wstr.clone(), kind: "you", spans })
+                i += 1u64
+            }
+            let empty_bottom: Vec<StyledSpan> = []
+            lines.push(DisplayLine { prefix: "", body: "", kind: "you_pad", spans: empty_bottom })
+        } else if e.role == "error" {
+            let card = build_error_card(e.text, body_cols, line_w)
+            for l in move card {
                 lines.push(move l)
             }
         } else {
@@ -1105,13 +1733,12 @@ pub fn build_display(s: TuiState, cols: u64) -> Vec<DisplayLine> {
                 i += 1u64
             }
         }
-        prev = e.role.clone()
         idx += 1u64
     }
     let cursor_on: bool = s.busy && (s.spin % 8u64) < 6u64
     if s.pending.len() > 0u64 {
         let pwidth: u64 = if body_cols > 2u64 { body_cols - 1u64 } else { 2u64 }
-        let md_lines = render_markdown(s.pending, MdStyle { kind: "pending", first_prefix: "⏺ ", cont_prefix: "  " }, pwidth)
+        let md_lines = render_markdown(s.pending, MdStyle { kind: "pending", first_prefix: "⏺ ", cont_prefix: "  " }, pwidth, line_w - 1u64)
         if md_lines.len() == 0u64 {
             let empty_spans: Vec<StyledSpan> = []
             lines.push(DisplayLine { prefix: "⏺ ", body: "", kind: "pending", spans: empty_spans })
@@ -1166,6 +1793,29 @@ priv fn fmt_context(n: u64) -> str {
     } else {
         "${n}"
     }
+}
+
+priv fn turn_meta(routed: str, elapsed_ms: u64, tokens: Option<u64>) -> str {
+    let meta = ""
+    if elapsed_ms > 0u64 {
+        meta.push(fmt_duration(elapsed_ms))
+    }
+    match tokens {
+        .Some(t) => {
+            if meta.len() > 0u64 {
+                meta.push(" · ")
+            }
+            meta.push("${fmt_tokens(t)} tok")
+        }
+        .None => {}
+    }
+    if routed.len() > 0u64 {
+        if meta.len() > 0u64 {
+            meta.push(" · ")
+        }
+        meta.push("via ${routed}")
+    }
+    meta
 }
 
 priv fn menu_plain(mut v: tui.View<TuiMsg>, selected: bool, label: str, c: Rose) {
@@ -1333,23 +1983,22 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
     let cols: u64 = v.width().to_u64()
     let rows: u64 = v.height().to_u64()
     let c = rose()
-    let screen_label = match s.screen {
-        .Home => "menu"
-        .Chat => "chat"
-        .Models => "models"
+    let screen_badge = match s.screen {
+        .Home => "MENU"
+        .Chat => "CHAT"
+        .Models => "MODELS"
     }
     v.col_keyed("root", tui.Box { width: .Fill, height: .Fill, background: c.base, padding: .xy(2, 1) }) { mut v =>
         v.row_keyed("header", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(2, 0), align: .Center }) { mut v =>
             v.rich { v =>
-                v.span("flm", tui.Style { foreground: c.lavender, bold: true })
-                v.span(" / ", tui.Style { foreground: c.overlay })
-                v.span(screen_label, tui.Style { foreground: c.subtext })
+                v.span(" flm ", tui.Style { foreground: c.text, background: c.blood, bold: true })
+                v.span(" ", tui.Style { foreground: c.overlay })
+                v.span(" ${screen_badge} ", tui.Style { foreground: c.text, background: c.select_bg, bold: true })
             }
             v.spacer(.Fill, .fixed(1))
             if s.routed.len() > 0 {
                 v.rich { v =>
-                    v.span("via ", tui.Style { foreground: c.overlay })
-                    v.span(s.routed.clone(), tui.Style { foreground: c.subtext })
+                    v.span(" via ${s.routed} ", tui.Style { foreground: c.subtext, background: c.select_bg })
                 }
             }
         }
@@ -1367,8 +2016,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                     let line = lines[i]
                     let pst = prefix_style(line.kind, c)
                     let bst = body_style(line.kind, c)
-                    let is_panel = line.kind == "tool" || line.kind == "result" || line.kind == "hint" || line.kind == "code"
-                    let row_bg = if is_panel { c.surface } else { c.base }
+                    let row_bg = line_bg(line.kind, c)
                     v.rich(tui.TextOptions { width: .Fill, background: row_bg }) { v =>
                         v.span(line.prefix, pst)
                         if line.spans.len() == 0u64 {
@@ -1409,21 +2057,21 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
         }
         v.row_keyed("status", tui.Box { width: .Fill, height: .fixed(1), padding: .xy(2, 0), align: .Center }) { mut v =>
             v.rich { v =>
-                v.span("model ", tui.Style { foreground: c.overlay })
-                v.span(s.model.clone(), tui.Style { foreground: c.text, bold: true })
-                v.span(" · ", tui.Style { foreground: c.border })
+                v.span(" ${s.model.clone()} ", tui.Style { foreground: c.text, background: c.select_bg, bold: true })
+                v.span("  ", tui.Style { foreground: c.overlay })
                 let cwd_text = if s.cwd.len() > 0 { s.cwd.clone() } else { "~" }
-                v.span(cwd_text, tui.Style { foreground: c.subtext })
-                v.span(" · ", tui.Style { foreground: c.border })
+                v.span(cwd_text, tui.Style { foreground: c.subtext, bold: true })
+                v.span("  ", tui.Style { foreground: c.border })
                 v.span("write ", tui.Style { foreground: c.overlay })
                 if s.policy.write {
-                    v.span("on", tui.Style { foreground: c.yellow, bold: true })
+                    v.span(" ON ", tui.Style { foreground: c.base, background: c.yellow, bold: true })
                 } else {
                     v.span("off", tui.Style { foreground: c.subtext })
                 }
-                v.span(" · shell ", tui.Style { foreground: c.overlay })
+                v.span("  ", tui.Style { foreground: c.border })
+                v.span("shell ", tui.Style { foreground: c.overlay })
                 if s.policy.shell {
-                    v.span("on", tui.Style { foreground: c.yellow, bold: true })
+                    v.span(" ON ", tui.Style { foreground: c.base, background: c.yellow, bold: true })
                 } else {
                     v.span("off", tui.Style { foreground: c.subtext })
                 }
@@ -1442,14 +2090,14 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 } else {
                     match s.last_tokens {
                         .Some(tok) => {
-                            v.span("${fmt_tokens(tok)} tok", tui.Style { foreground: c.overlay })
+                            v.span("${fmt_tokens(tok)} tok", tui.Style { foreground: c.subtext })
                             v.span(" · ", tui.Style { foreground: c.border })
                         }
                         .None => {}
                     }
                     match s.last_ms {
                         .Some(ms) => {
-                            v.span("${fmt_duration(ms)}", tui.Style { foreground: c.overlay })
+                            v.span("${fmt_duration(ms)}", tui.Style { foreground: c.subtext })
                             v.span(" · ", tui.Style { foreground: c.border })
                         }
                         .None => {}

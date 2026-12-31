@@ -11,6 +11,16 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 - **Intro Blood enriquecido** (`intro.blood`): gota cayendo con estela e impacto sincronizado con
   el reveal, drips que se desprenden del wordmark y generan ondas, gloss sweep sobre `FLM`, fade
   de tagline/hint, timeline de 90 frames (~3 s).
+- **Chat estilo oh-my-pi** (`tui_app.blood`):
+  - tipografía bold en prosa, listas, celdas y encabezados; H1 como pill `▌ Título` sobre
+    `accent_dim` + regla `━`, H2 `▌` ámbar, H3+ `▸` / `·`;
+  - markdown ampliado: `*énfasis*`, `~~tachado~~`, enlaces `[label](url)`, code fences en tarjeta
+    `┌─ lang` / `│` / `└───`, fences `diff`/`patch` con `+`/`-`/`@@` coloreados, tablas GFM con
+    rejilla box-drawn, alineación por columna y wrap de celdas, blockquotes con barra `▌`;
+  - burbuja de prompt sobre `select_bg` con padding vertical; tool calls y errores como tarjetas
+    redondeadas con badges de estado (`⠋ running` / `✓ done`), preview inline y `ctrl+o`;
+  - footer de turno `◷ 2.7s · 908 tok · via p/m` bajo la respuesta;
+  - header y statusline con pills (`flm`, pantalla, modelo, `via`, `ON`).
 - **Chat estilo Claude Code/Codex** (`tui_app.blood`):
   - renderer markdown en vivo: headings, listas con sangría colgante, `**negrita**`, código
     inline y bloques ```` ``` ```` con gutter `│` y fondo `surface`;
@@ -33,6 +43,10 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Changed
 
+- **Render del chat**: `build_display` calcula `line_w = cols - 8`, tarjetas/edges a `line_w`,
+  contenido de tool card a `body_cols - 2`, burbuja a `body_cols + 2`; spacer entre todos los
+  bloques y `TranscriptEntry.meta` opcional para el footer del turno (`TurnDone` guarda duración,
+  tokens y ruta).
 - **Padding horizontal**: root a `2×1` y dos columnas extra en header, transcript, Models y
   statusline; el prompt `❯` del transcript queda alineado con el interior del composer y el wrap
   del chat usa `cols - 12`.
@@ -40,8 +54,8 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
   `Usage` deriva `std.Eq`.
 - `TuiMsg.TurnDone` incluye `elapsed_ms` y `tokens`; el worker mide duración y suma tokens por
   turno.
-- `Rose` amplía tokens (`select_bg`, `code_bg`, `code_fg`, `accent_dim`) y deja de derivar `Copy`
-  por tamaño.
+- `Rose` amplía tokens (`select_bg`, `code_bg`, `code_fg`, `accent_dim`, `link`) y deja de derivar
+  `Copy` por tamaño.
 - `run_tui()` y `main.run()` requieren `std.sys.Clock` para el ticker de animación.
 
 ### Fixed

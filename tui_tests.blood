@@ -15,6 +15,18 @@ test "tui update streams pending text into the transcript" {
     assert state.routed == "p/m"
     assert state.last_tokens == .Some(12u64)
     assert state.last_ms == .Some(750u64)
+    assert state.transcript[0].meta == "750ms · 12 tok · via p/m"
+    let lines = build_display(state, 80u64)
+    let saw_meta = false
+    for l in lines {
+        if l.kind == "meta" {
+            saw_meta = true
+            assert l.body.contains("750ms")
+            assert l.body.contains("12 tok")
+            assert l.body.contains("via p/m")
+        }
+    }
+    assert saw_meta
     update(mut state, TuiMsg.TurnError { detail: "boom" })
     assert state.status == "error"
     assert state.transcript.len() == 2
@@ -63,15 +75,15 @@ test "tui build_display wraps and prefixes" {
     let state = initial_state("auto")
     state.transcript.push(TranscriptEntry { role: "you", text: "abcdefghijklmnopqrstuvwxyz" })
     let lines = build_display(state, 20u64)
-    assert lines.len() == 4
-    assert lines[0].prefix == "❯ "
-    assert lines[0].body == "abcdefgh"
-    assert lines[1].prefix == "  "
-    assert lines[1].body == "ijklmnop"
+    assert lines.len() == 5
+    assert lines[0].kind == "you_pad"
+    assert lines[1].prefix == "❯ "
+    assert lines[1].body == "abcdefghij"
     assert lines[2].prefix == "  "
-    assert lines[2].body == "qrstuvwx"
+    assert lines[2].body == "klmnopqrst"
     assert lines[3].prefix == "  "
-    assert lines[3].body == "yz"
+    assert lines[3].body == "uvwxyz"
+    assert lines[4].kind == "you_pad"
 }
 
 test "tui tool block collapses to one line and expands with ctrl+o" {
@@ -79,31 +91,39 @@ test "tui tool block collapses to one line and expands with ctrl+o" {
     update(mut state, TuiMsg.ToolStarted { name: "run_command", arguments: r#"{"command":"ls -la"}"# })
     update(mut state, TuiMsg.ToolFinished { detail: "l1\nl2\nl3\nl4\nl5\nl6\nl7" })
     let collapsed = build_display(state, 60u64)
-    assert collapsed[0].prefix == "⏺ "
-    assert collapsed[0].body == "Bash($ ls -la)  ⎿ l1"
-    let hints: u64 = 0
-    let results: u64 = 0
-    for l in collapsed {
-        if l.kind == "hint" { hints += 1 }
-        if l.kind == "result" { results += 1 }
-    }
-    assert hints == 1
-    assert results == 0
+    assert collapsed.len() == 4
+    assert collapsed[0].kind == "card_edge"
+    assert collapsed[0].prefix == ""
+    assert collapsed[0].body.starts_with("╭─ ● Bash($ ls -la)")
+    assert collapsed[0].body.contains("✓ done")
+    assert collapsed[1].kind == "tool_body"
+    assert collapsed[1].prefix == "│ "
+    assert collapsed[1].body == "  ⎿ l1"
+    assert collapsed[1].spans[0].kind == "result_arrow"
+    assert collapsed[1].spans[1].kind == "result"
+    assert collapsed[2].kind == "tool_body"
+    assert collapsed[2].body.contains("… +6 lines")
+    assert collapsed[2].body.contains("ctrl+o to expand")
+    assert collapsed[3].kind == "card_edge"
+    assert collapsed[3].body.starts_with("╰")
     state.expand_tools = true
     let expanded = build_display(state, 60u64)
-    assert expanded[0].body == "Bash($ ls -la)"
-    assert expanded[1].prefix == "  ⎿ "
-    assert expanded[1].body == "l1"
-    assert expanded[2].prefix == "    "
-    assert expanded[2].body == "l2"
+    assert expanded[0].kind == "card_edge"
+    assert expanded[0].body.contains("Bash($ ls -la)")
+    assert expanded[1].prefix == "│ "
+    assert expanded[1].body == "  ⎿ l1"
+    assert expanded[2].body == "    l2"
     let hints2: u64 = 0
     let results2: u64 = 0
     for l in expanded {
-        if l.kind == "hint" { hints2 += 1 }
-        if l.kind == "result" { results2 += 1 }
+        for sp in l.spans {
+            if sp.kind == "hint" { hints2 += 1 }
+            if sp.kind == "result" { results2 += 1 }
+        }
     }
     assert hints2 == 0
     assert results2 == 7
+    assert expanded[expanded.len() - 1u64].kind == "card_edge"
 }
 
 test "tui draws welcome card, header and transcript headlessly" {
@@ -164,23 +184,123 @@ test "tui markdown renders headings, lists, inline styles and code fences" {
         text: "# Título\n- usa **negrita** y `code`\n```js\nlet x = 1;\nlet y = 2;\n```"
     })
     let lines = build_display(state, 60u64)
-    assert lines.len() == 4u64
+    assert lines.len() == 7u64
     assert lines[0].prefix == "⏺ "
-    assert lines[0].body == "Título"
-    assert lines[0].spans[0].kind == "heading_accent"
-    assert lines[1].body == "• usa negrita y code"
-    assert lines[1].spans[0].kind == "bullet"
-    assert lines[1].spans[1].kind == "text"
-    assert lines[1].spans[2].kind == "bold"
-    assert lines[1].spans[2].text == "negrita"
-    assert lines[1].spans[3].kind == "text"
-    assert lines[1].spans[4].kind == "code"
-    assert lines[1].spans[4].text == "code"
-    assert lines[2].kind == "code"
-    assert lines[2].prefix == "  │ "
-    assert lines[2].body == "let x = 1;"
-    assert lines[2].spans[0].kind == "code_block"
-    assert lines[3].body == "let y = 2;"
+    assert lines[0].body == "▌ Título "
+    assert lines[0].spans[0].kind == "heading_mark"
+    assert lines[0].spans[2].kind == "heading_accent"
+    assert lines[0].spans[2].text == "Título"
+    assert lines[1].kind == "assistant"
+    assert lines[1].spans[0].kind == "heading_rule"
+    assert lines[1].body.starts_with("━━━")
+    assert lines[2].prefix == "  "
+    assert lines[2].body == "● usa negrita y code"
+    assert lines[2].spans[0].kind == "bullet"
+    assert lines[2].spans[1].kind == "text"
+    assert lines[2].spans[2].kind == "bold"
+    assert lines[2].spans[2].text == "negrita"
+    assert lines[2].spans[3].kind == "text"
+    assert lines[2].spans[4].kind == "code"
+    assert lines[2].spans[4].text == "code"
+    assert lines[3].kind == "code_edge"
+    assert lines[3].prefix == "  "
+    assert lines[3].body.starts_with("┌─ js ")
+    assert lines[3].spans[1].kind == "code_lang"
+    assert lines[3].spans[1].text == " js "
+    assert lines[4].kind == "code"
+    assert lines[4].prefix == "  │ "
+    assert lines[4].body == "let x = 1;"
+    assert lines[4].spans[0].kind == "code_block"
+    assert lines[5].body == "let y = 2;"
+    assert lines[6].kind == "code_edge"
+    assert lines[6].body.starts_with("└")
+}
+
+test "tui markdown renders tables and diff fences" {
+    let state = initial_state("auto")
+    state.transcript.push(TranscriptEntry {
+        role: "assistant"
+        text: "| Nombre | Cantidad |\n| :--- | ---: |\n| manzana | 3 |\n| pera | 12 |\n\n```diff\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n```"
+    })
+    let lines = build_display(state, 72u64)
+    let saw_top = false
+    let saw_header = false
+    let saw_row = false
+    let saw_add = false
+    let saw_del = false
+    let saw_hunk = false
+    let saw_diff_header = false
+    for l in lines {
+        if l.kind == "table" {
+            if l.body.starts_with("┌") && l.body.contains("┬") { saw_top = true }
+            if l.body.contains("Nombre") && l.body.contains("Cantidad") {
+                saw_header = true
+                for sp in l.spans {
+                    if sp.kind == "table_head" && sp.text == "Nombre" { saw_top = true }
+                }
+            }
+            if l.body.contains("manzana") && l.body.contains(" │ ") { saw_row = true }
+        }
+        for sp in l.spans {
+            if sp.kind == "diff_add" { saw_add = true }
+            if sp.kind == "diff_del" { saw_del = true }
+            if sp.kind == "diff_hunk" { saw_hunk = true }
+            if sp.kind == "diff_header" { saw_diff_header = true }
+        }
+    }
+    assert saw_top
+    assert saw_header
+    assert saw_row
+    assert saw_add
+    assert saw_del
+    assert saw_hunk
+    assert saw_diff_header
+}
+
+test "tui markdown renders em, strike and links inline" {
+    let state = initial_state("auto")
+    state.transcript.push(TranscriptEntry {
+        role: "assistant"
+        text: "*cursiva* y ~~tachado~~ y [docs](https://x.test)"
+    })
+    let lines = build_display(state, 80u64)
+    let saw_em = false
+    let saw_strike = false
+    let saw_link = false
+    let saw_url = false
+    for l in lines {
+        for sp in l.spans {
+            if sp.kind == "em" {
+                saw_em = true
+                assert sp.text == "cursiva"
+            }
+            if sp.kind == "strike" { saw_strike = true }
+            if sp.kind == "link" {
+                saw_link = true
+                assert sp.text == "docs"
+            }
+            if sp.kind == "link_url" { saw_url = true }
+        }
+    }
+    assert saw_em
+    assert saw_strike
+    assert saw_link
+    assert saw_url
+}
+
+test "tui error renders as a card" {
+    let state = initial_state("auto")
+    state.transcript.push(TranscriptEntry { role: "error", text: "boom\nbam" })
+    let lines = build_display(state, 60u64)
+    assert lines[0].kind == "error_edge"
+    assert lines[0].prefix == ""
+    assert lines[0].body.starts_with("╭─ ✗ error")
+    assert lines[1].kind == "error"
+    assert lines[1].prefix == "│ "
+    assert lines[1].body == "boom"
+    assert lines[2].body == "bam"
+    assert lines[3].kind == "error_edge"
+    assert lines[3].body.starts_with("╰")
 }
 
 test "tui pending stream shows a blinking cursor and keeps markdown" {
@@ -209,9 +329,11 @@ test "tui tool groups are compact and show the running spinner" {
     update(mut state, TuiMsg.ToolStarted { name: "read_file", arguments: r#"{"path":"a.txt"}"# })
     assert state.tool_running
     let running = build_display(state, 60u64)
-    assert running[0].kind == "tool"
-    assert running[0].body == "Read(a.txt)"
-    assert running[0].prefix != "⏺ "
+    assert running[0].kind == "card_edge"
+    assert running[0].prefix == ""
+    assert running[0].body.contains("Read(a.txt)")
+    assert running[0].body.contains("running")
+    assert !running[0].body.contains("✓ done")
     update(mut state, TuiMsg.ToolFinished { detail: "l1\nl2\nl3" })
     update(mut state, TuiMsg.ToolStarted { name: "read_file", arguments: r#"{"path":"b.txt"}"# })
     update(mut state, TuiMsg.ToolFinished { detail: "ok" })
@@ -222,13 +344,16 @@ test "tui tool groups are compact and show the running spinner" {
         if lines[i].kind == "spacer" {
             spacers += 1u64
         }
-        if lines[i].kind == "hint" {
-            hints += 1u64
-            assert lines[i].body.contains("ctrl+o to expand")
+        for sp in lines[i].spans {
+            if sp.kind == "hint" {
+                hints += 1u64
+                assert sp.text.contains("ctrl+o to expand")
+            }
         }
     }
-    assert spacers == 0u64
+    assert spacers == 1u64
     assert hints == 1u64
+    assert lines[0].body.contains("✓ done")
 }
 
 test "tui slash help and unknown commands stay local" {
