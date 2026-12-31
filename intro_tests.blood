@@ -40,6 +40,17 @@ test "blood pool drips fire after the initial tick window" {
     assert liq.next_drip > 40u64
 }
 
+test "intro blend and drip schedule stay within bounds" {
+    assert blend_rgb(0x000000u32, 0xFFFFFFu32, 1u64, 2u64) == 0x7F7F7Fu32
+    assert blend_rgb(0x102030u32, 0x102030u32, 5u64, 8u64) == 0x102030u32
+    for i in 0..DRIP_COUNT {
+        assert DRIP_COL[i] < LOGO_W
+        assert DRIP_SPAWN[i] < TOTAL_FRAMES
+    }
+    assert LOGO_START + (LOGO_H - 1u64) * LOGO_ROW_STEP < TOTAL_FRAMES
+    assert TAGLINE_FRAME < TOTAL_FRAMES
+}
+
 test "intro logo masks fit their 38 and 8 bit widths" {
     for i in 0..8u64 {
         let w: u64 = WORD_MASK[i]
