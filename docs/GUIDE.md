@@ -65,10 +65,11 @@ Se compila a un binario único (`flm`, ~2.9 MB) sin dependencias de runtime.
 
 - Blood **0.0.28** fijado (`package.blood`, `package.lock`); es pre-alpha y no hay compatibilidad
   hacia atrás.
-- Clang 16+ y `lld` requeridos para native build. PATH usado en este entorno:
+- Clang 16+ y `lld` requeridos para native build; `blood`, `clang` y `lld` deben estar en `PATH`
+  (añade el toolchain de Blood si hace falta):
 
 ```sh
-export PATH="$HOME/.blood/bin:/nix/store/2lpivvfc9izw43sgwivn6kxjail5c560-clang-wrapper-21.1.8/bin:/nix/store/7sqyvzclcjwy7jrflx4v62pbqchb08i0-lld-21.1.8/bin:$PATH"
+export PATH="$HOME/.blood/bin:$PATH"
 ```
 
 - Dependencias directas (`package.blood`):

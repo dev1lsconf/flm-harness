@@ -6,10 +6,11 @@ tests son obligatorios en cada cambio.
 ## Antes de empezar
 
 1. Leer [`docs/GUIDE.md`](docs/GUIDE.md) (arquitectura y convenciones) y [`COMMITS.md`](COMMITS.md).
-2. Exportar el PATH del toolchain (Blood + clang wrapper + lld):
+2. Asegurarse de tener `blood`, `clang` (16+) y `lld` en `PATH` (añade el toolchain de Blood si
+   hace falta):
 
 ```sh
-export PATH="$HOME/.blood/bin:/nix/store/2lpivvfc9izw43sgwivn6kxjail5c560-clang-wrapper-21.1.8/bin:/nix/store/7sqyvzclcjwy7jrflx4v62pbqchb08i0-lld-21.1.8/bin:$PATH"
+export PATH="$HOME/.blood/bin:$PATH"
 ```
 
 3. Instalar las skills oficiales (ya versionadas en `.commandcode/skills/`): `flm-tui`,

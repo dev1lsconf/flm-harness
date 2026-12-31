@@ -62,8 +62,10 @@ oh-my-pi-like structured responses and Blood identity.
 
 ## Verify
 
+Needs `blood`, `clang` (16+) and `lld` in `PATH`.
+
 ```sh
-export PATH="$HOME/.blood/bin:/nix/store/2lpivvfc9izw43sgwivn6kxjail5c560-clang-wrapper-21.1.8/bin:/nix/store/7sqyvzclcjwy7jrflx4v62pbqchb08i0-lld-21.1.8/bin:$PATH"
+export PATH="$HOME/.blood/bin:$PATH"
 blood check && blood test && blood lint && blood build -o flm
 cp flm ~/.local/bin/flm
 ```

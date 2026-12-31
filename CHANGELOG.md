@@ -44,6 +44,8 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Changed
 
+- **Documentación genérica**: requisitos de build (Blood, Clang 16+ y `lld` en `PATH`) sin rutas
+  específicas de entorno; README, `CONTRIBUTING.md`, `docs/GUIDE.md` y skills actualizados.
 - **Render del chat**: `build_display` calcula `line_w = cols - 8`, tarjetas/edges a `line_w`,
   contenido de tool card a `body_cols - 2`, burbuja a `body_cols + 2`; spacer entre todos los
   bloques y `TranscriptEntry.meta` opcional para el footer del turno (`TurnDone` guarda duración,

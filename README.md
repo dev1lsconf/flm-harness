@@ -42,11 +42,14 @@ inspirada en **Codex CLI / Claude Code** con identidad **Blood** (acento arteria
 
 ### Requisitos
 
-- **Blood 0.0.28** (fijado en `package.lock`).
-- **Clang 16+** y `lld` en `PATH` para `blood check` / `blood build`. En este entorno:
+- **Blood 0.0.28** (fijado en `package.lock`) con el binario `blood` en `PATH`.
+- **Clang 16+** y `lld` en `PATH` para `blood check` / `blood build` (instálalos con el gestor de
+  paquetes de tu sistema).
+
+Si instalaste el toolchain de Blood en `~/.blood`, añádelo al `PATH`:
 
 ```sh
-export PATH="$HOME/.blood/bin:/nix/store/2lpivvfc9izw43sgwivn6kxjail5c560-clang-wrapper-21.1.8/bin:/nix/store/7sqyvzclcjwy7jrflx4v62pbqchb08i0-lld-21.1.8/bin:$PATH"
+export PATH="$HOME/.blood/bin:$PATH"
 ```
 
 ### Build e instalación
