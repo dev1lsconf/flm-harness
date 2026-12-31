@@ -7,12 +7,14 @@ test "tui update streams pending text into the transcript" {
     update(mut state, TuiMsg.Delta { text: "mundo" })
     assert state.pending == "hola mundo"
     assert state.busy
-    update(mut state, TuiMsg.TurnDone { routed_via: "p/m", served_model: "m" })
+    update(mut state, TuiMsg.TurnDone { routed_via: "p/m", served_model: "m", elapsed_ms: 750u64, tokens: .Some(12u64) })
     assert !state.busy
     assert state.transcript.len() == 1
     assert state.transcript[0].role == "assistant"
     assert state.transcript[0].text == "hola mundo"
     assert state.routed == "p/m"
+    assert state.last_tokens == .Some(12u64)
+    assert state.last_ms == .Some(750u64)
     update(mut state, TuiMsg.TurnError { detail: "boom" })
     assert state.status == "error"
     assert state.transcript.len() == 2
@@ -145,6 +147,100 @@ test "tui home menu uses j/k, space, enter and esc like gentle-ai" {
     assert state.screen == Screen.Chat
     handle_event(mut state, ev_esc, sink)
     assert state.screen == Screen.Home
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.release(move jobs)
+}
+
+test "tui markdown renders headings, lists, inline styles and code fences" {
+    let state = initial_state("auto")
+    state.transcript.push(TranscriptEntry {
+        role: "assistant"
+        text: "# Título\n- usa **negrita** y `code`\n```js\nlet x = 1;\nlet y = 2;\n```"
+    })
+    let lines = build_display(state, 60u64)
+    assert lines.len() == 4u64
+    assert lines[0].prefix == "⏺ "
+    assert lines[0].body == "Título"
+    assert lines[0].spans[0].kind == "heading_accent"
+    assert lines[1].body == "• usa negrita y code"
+    assert lines[1].spans[0].kind == "bullet"
+    assert lines[1].spans[1].kind == "text"
+    assert lines[1].spans[2].kind == "bold"
+    assert lines[1].spans[2].text == "negrita"
+    assert lines[1].spans[3].kind == "text"
+    assert lines[1].spans[4].kind == "code"
+    assert lines[1].spans[4].text == "code"
+    assert lines[2].kind == "code"
+    assert lines[2].prefix == "  │ "
+    assert lines[2].body == "let x = 1;"
+    assert lines[2].spans[0].kind == "code_block"
+    assert lines[3].body == "let y = 2;"
+}
+
+test "tui pending stream shows a blinking cursor and keeps markdown" {
+    let state = initial_state("auto")
+    state.busy = true
+    state.pending = "hola **flm**"
+    state.spin = 0u64
+    let a = build_display(state, 60u64)
+    assert a.len() == 1u64
+    assert a[0].kind == "pending"
+    assert a[0].prefix == "⏺ "
+    assert a[0].body == "hola flm▌"
+    assert a[0].spans[1].kind == "bold"
+    assert a[0].spans[1].text == "flm"
+    state.spin = 7u64
+    let b = build_display(state, 60u64)
+    assert b[0].body == "hola flm"
+    state.pending = ""
+    let c = build_display(state, 60u64)
+    assert c[0].kind == "pending"
+    assert c[0].body.contains("Pensando")
+}
+
+test "tui tool groups are compact and show the running spinner" {
+    let state = initial_state("auto")
+    update(mut state, TuiMsg.ToolStarted { name: "read_file", arguments: r#"{"path":"a.txt"}"# })
+    assert state.tool_running
+    let running = build_display(state, 60u64)
+    assert running[0].kind == "tool"
+    assert running[0].body == "Read(a.txt)"
+    assert running[0].prefix != "⏺ "
+    update(mut state, TuiMsg.ToolFinished { detail: "l1\nl2\nl3" })
+    update(mut state, TuiMsg.ToolStarted { name: "read_file", arguments: r#"{"path":"b.txt"}"# })
+    update(mut state, TuiMsg.ToolFinished { detail: "ok" })
+    let lines = build_display(state, 60u64)
+    let spacers: u64 = 0u64
+    let hints: u64 = 0u64
+    for i in 0..lines.len() {
+        if lines[i].kind == "spacer" {
+            spacers += 1u64
+        }
+        if lines[i].kind == "hint" {
+            hints += 1u64
+            assert lines[i].body.contains("ctrl+o to expand")
+        }
+    }
+    assert spacers == 0u64
+    assert hints == 1u64
+}
+
+test "tui slash help and unknown commands stay local" {
+    let state = initial_state("auto")
+    let jobs = std.sync.Channel.new<Job>(4u64)
+    let sink = jobs.sink()
+    assert submit_text(mut state, sink, "/help") == tui.Action.Redraw
+    assert state.transcript.len() == 1u64
+    assert state.transcript[0].role == "system"
+    assert state.transcript[0].text.contains("/model")
+    assert submit_text(mut state, sink, "/unknown") == tui.Action.Redraw
+    assert state.transcript.len() == 2u64
+    assert state.transcript[1].text.contains("comando desconocido")
+    assert !state.busy
+    match jobs.try_recv() {
+        .Ok(_) => assert false
+        .Err(_) => true
+    }
     std.sync.Sink.release(move sink)
     std.sync.Channel.release(move jobs)
 }

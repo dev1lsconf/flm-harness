@@ -123,7 +123,7 @@ fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Pro
     0
 }
 
-fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
     let cmd = std.sys.Env.arg(0) ?? ""
     match cmd {
         "" | "tui" => run_tui()?

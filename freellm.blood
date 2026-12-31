@@ -97,7 +97,7 @@ pub struct ChatRequest {
     stream: Option<bool> = .None
 }
 
-@derive(std.Json, Copy)
+@derive(std.Json, Copy, std.Eq)
 pub struct Usage {
     prompt_tokens: Option<u64>
     completion_tokens: Option<u64>
@@ -138,6 +138,7 @@ pub struct CompletionOutcome {
     pub served_model: str
     pub routed_via: str
     pub request_id: str
+    pub usage: Option<Usage>
 }
 
 @derive(std.Json)
@@ -206,6 +207,7 @@ pub fn stream_complete(cfg: Config, key: str, move model: str, move messages: Ve
     let parser = http.SseParser.new()
     let content = ""
     let served = ""
+    let usage: Option<Usage> = .None
     let partials: Vec<ToolAccum> = []
     loop {
         let chunk = http.Client.read_body(mut handle, 8192) catch {
@@ -224,6 +226,10 @@ pub fn stream_complete(cfg: Config, key: str, move model: str, move messages: Ve
                         let sc = std.json.decode<StreamChunk>(ev.data) ?? StreamChunk { model: .None, choices: .None, usage: .None }
                         match sc.model {
                             .Some(m2) => { if m2.len() > 0 { served = m2 } }
+                            .None => {}
+                        }
+                        match sc.usage {
+                            .Some(u) => { usage = .Some(u) }
                             .None => {}
                         }
                         match sc.choices {
@@ -294,7 +300,7 @@ pub fn stream_complete(cfg: Config, key: str, move model: str, move messages: Ve
             calls.push(ToolCall { id: acc.id, kind: acc.kind, function: ToolCallFunction { name: acc.name, arguments: acc.arguments } })
         }
     }
-    CompletionOutcome { content, tool_calls: calls, served_model: served, routed_via: routed, request_id: req_id }
+    CompletionOutcome { content, tool_calls: calls, served_model: served, routed_via: routed, request_id: req_id, usage }
 }
 
 pub fn chat_stream(cfg: Config, key: str, move model: str, move prompt: str, on_text: str -> ()) -> ChatOutcome needs { http.Client } fails { FlmError } {
@@ -339,5 +345,6 @@ pub fn complete(cfg: Config, key: str, move model: str, move messages: Vec<ChatM
     let content = first.message.content ?? ""
     let calls = first.message.tool_calls ?? []
     let served = parsed.model ?? ""
-    CompletionOutcome { content, tool_calls: calls, served_model: served, routed_via: routed, request_id: req_id }
+    let usage = parsed.usage
+    CompletionOutcome { content, tool_calls: calls, served_model: served, routed_via: routed, request_id: req_id, usage }
 }

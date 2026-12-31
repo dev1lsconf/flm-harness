@@ -69,5 +69,21 @@ test "stream_complete assembles text and streamed tool calls" {
         assert out.tool_calls[0].function.name == "read_file"
         assert out.tool_calls[0].function.arguments == r#"{"path":"a"}"#
         assert out.served_model == "m/x"
+        assert out.usage == .None
+    }
+}
+
+test "stream_complete captures usage from the trailing usage chunk" {
+    provide { http.Client.Stub(.empty()) } {
+        let sse = "data: {\"model\":\"m/x\",\"choices\":[{\"delta\":{\"content\":\"hola\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200, sse)
+        let cfg = test_config()?
+        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some("x"), tool_calls: .None, tool_call_id: .None }]
+        let out = stream_complete(cfg, "k", "auto", msgs, .Some(tool_specs()), .None, { _t => () })?
+        assert out.content == "hola"
+        match out.usage {
+            .Some(u) => assert (u.total_tokens ?? 0u64) == 12u64
+            .None => assert false
+        }
     }
 }
