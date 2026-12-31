@@ -39,6 +39,7 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
   `THIRD-PARTY-NOTICES.md`.
 - **Skills oficiales del proyecto** en `.commandcode/skills/`: `flm-tui`, `flm-freellmapi`,
   `flm-intro`, `flm-tools`, `flm-release`.
+- **Screenshots**: `docs/assets/chat.png` y `docs/assets/home.png` embebidos en el README.
 - **Scripts**: `scripts/validate-commit.sh` para validar el formato de commits.
 
 ### Changed

@@ -4,6 +4,8 @@ Harness de agentes en **Blood 0.0.28** que habla con **FreeLLMAPI** (`https://fr
 y se distribuye como un **binario único**: ejecutar `flm` abre una TUI full-screen minimalista
 inspirada en **Codex CLI / Claude Code** con identidad **Blood** (acento arterial `#DC1F3A`).
 
+![flm-harness — chat con tarjeta de tool, H1 en pill, listas, code frame, tabla GFM, diff y footer de turno](docs/assets/chat.png)
+
 ```
 ❯ Responde en espanol con un titulo markdown, una lista y un bloque de codigo
 
@@ -25,9 +27,10 @@ inspirada en **Codex CLI / Claude Code** con identidad **Blood** (acento arteria
 - **Intro animado Blood**: mar de sangre basado en simulación de olas viscosas sobre half-blocks,
   gota cayendo, logo `FLM` que sangra fila por fila, drips con ondas, gloss sweep y fade del
   tagline. Se omite con cualquier tecla o `FLM_NO_INTRO=1`.
-- **Chat estilo Claude Code / Codex**: markdown en vivo (headings, listas, negrita, código inline y
-  bloques con gutter `│`), cursor parpadeante al streamear, tool calls colapsadas con spinner de
-  ejecución y `ctrl+o`, usage/tiempo por turno en la statusline.
+- **Chat estilo oh-my-pi / Claude Code / Codex**: markdown estructurado (H1 en pill, headings con
+  color, listas, negrita/énfasis, code fences en tarjeta `┌─ lang`, diffs y tablas GFM), tool calls
+  como tarjetas con badges de estado, burbuja de prompt, footer de turno, streaming con cursor y
+  `ctrl+o` para expandir outputs.
 - **Router real**: streaming SSE con reintentos/backoff, detección de modelos `ready` y `tools`
   vía `supported_parameters`, headers `X-Routed-Via` / `X-Request-Id`.
 - **Tool policy segura**: `write_file` y `run_command` están **OFF por defecto** (`/write`,
@@ -93,6 +96,8 @@ Cada request CLI imprime en stderr `routed-via`, `served-model` y `request-id`.
 ## TUI
 
 ### Flujo y pantallas
+
+![Menú principal de flm-harness con logo FLM y card de opciones](docs/assets/home.png)
 
 - **Intro** (`~3 s`, skippable con cualquier tecla; `FLM_NO_INTRO=1` lo desactiva): gota cayendo →
   splash → reveal del logo `FLM` con oleadas por fila → gloss sweep + drips → tagline y hint.
