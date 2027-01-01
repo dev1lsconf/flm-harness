@@ -745,8 +745,7 @@ priv fn read_clipboard_text() -> str needs { std.sys.Process } {
         }
         match got {
             .Ok(output) => {
-                let out = output.stdout.trim().clone()
-                // also accept non-trimmed if it has content (preserve internal newlines)
+                // accept non-trimmed output if it has content (preserve internal newlines)
                 let raw = output.stdout.clone()
                 if raw.len() > 0u64 { return raw }
             }
@@ -1659,8 +1658,8 @@ priv fn wrap_spans(spans: Vec<StyledSpan>, width: u64) -> Vec<Vec<StyledSpan>> {
     while cur < lim {
         let br = ui.tokens.wrap_break(plain, cur, lim, w)
         let seg_end0: u64 = if br.end > cur { br.end } else { lim }
-        let seg_end1: u64 = floor_char_boundary(plain.clone(), seg_end0)
-        let seg_end2: u64 = if seg_end1 <= cur { ceil_char_boundary(plain.clone(), cur + 1u64) } else { seg_end1 }
+        let seg_end1: u64 = floor_char_boundary(plain, seg_end0)
+        let seg_end2: u64 = if seg_end1 <= cur { ceil_char_boundary(plain, cur + 1u64) } else { seg_end1 }
         let seg_end: u64 = if seg_end2 > lim { lim } else { seg_end2 }
         let seg: Vec<StyledSpan> = []
         for k in 0..spans.len() {
@@ -1674,7 +1673,7 @@ priv fn wrap_spans(spans: Vec<StyledSpan>, width: u64) -> Vec<Vec<StyledSpan>> {
         }
         out.push(seg)
         let next0: u64 = if br.next > cur { br.next } else { seg_end }
-        let next1: u64 = floor_char_boundary(plain.clone(), next0)
+        let next1: u64 = floor_char_boundary(plain, next0)
         let next2: u64 = if next1 <= cur { seg_end } else { next1 }
         if next2 <= cur { cur = lim } else { cur = next2 }
     }
@@ -3443,7 +3442,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<TuiMsg>) {
                 }
                 if s.busy {
                     let ticks: u64 = if s.spin >= s.turn_spin { s.spin - s.turn_spin } else { 0u64 }
-                    let elapsed: u64 = ticks * 80u64
+                    let elapsed: u64 = ticks * 120u64
                     if s.status == "canceling" {
                         v.span("cancelando…", tui.Style { foreground: c.yellow, bold: true })
                     } else {
@@ -3617,7 +3616,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     } else {
         history.push(ChatMessage { role: "system", content: text_content(sys_prompt), tool_calls: .None, tool_call_id: .None })
     }
-    history.push(ChatMessage { role: "user", content: text_content(job.prompt.clone()), tool_calls: .None, tool_call_id: .None })
+    history.push(ChatMessage { role: "user", content: text_content(job.prompt), tool_calls: .None, tool_call_id: .None })
     let policy = job.policy
     let auto_approve: bool = false
     let max_steps: u64 = 24u64
@@ -3749,9 +3748,8 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                             dispatch_tool(name, args, policy)
                         }
                         let tool_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), tool_started_ns) / 1_000_000u64
-                        emit(sink, waker, TuiMsg.ToolFinished { detail: res.clone(), elapsed_ms: tool_ms, diff: out_diff.clone() })
                         let tool_content = if call.function.name == "read_image" && res.starts_with("image:") {
-                            if !supports_vision(model.clone()) {
+                            if !supports_vision(model) {
                                 text_content("error: model '${model}' may not support vision/image input; use a vision-capable model")
                             } else {
                                 let marker = "data_url: "
@@ -3762,6 +3760,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                         } else {
                             text_content(res)
                         }
+                        emit(sink, waker, TuiMsg.ToolFinished { detail: res, elapsed_ms: tool_ms, diff: out_diff })
                         history.push(ChatMessage { role: "tool", content: tool_content, tool_calls: .None, tool_call_id: .Some(call.id.clone()) })
                     }
                 }

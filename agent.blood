@@ -3,7 +3,7 @@ namespace flm_harness
 pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: ToolPolicy, prompt: str, mode: AgentMode) -> str needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { FlmError } {
     let messages: Vec<ChatMessage> = []
     messages.push(ChatMessage { role: "system", content: text_content(mode_system_prompt(mode)), tool_calls: .None, tool_call_id: .None })
-    messages.push(ChatMessage { role: "user", content: text_content(prompt.clone()), tool_calls: .None, tool_call_id: .None })
+    messages.push(ChatMessage { role: "user", content: text_content(prompt), tool_calls: .None, tool_call_id: .None })
     let answer = ""
     let step: u64 = 0
     let done = false
@@ -16,11 +16,11 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
             answer = text
             done = true
         } else {
-            let assistant_content: str = if text.len() > 0 { text_content(text.clone()) } else { none_content() }
+            let assistant_content: str = if text.len() > 0 { text_content(text) } else { none_content() }
             messages.push(ChatMessage { role: "assistant", content: assistant_content, tool_calls: .Some(calls.clone()), tool_call_id: .None })
             for call in calls {
                 std.sys.Stdio.eprintln("tool ${call.function.name}: ${preview(call.function.arguments)}")
-                let result = if call.function.name == "read_image" && !supports_vision(model.clone()) {
+                let result = if call.function.name == "read_image" && !supports_vision(model) {
                     "error: model '${model}' may not support vision/image input; use a vision-capable model"
                 } else {
                     dispatch_tool(call.function.name, call.function.arguments, policy)

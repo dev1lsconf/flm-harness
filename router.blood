@@ -114,7 +114,7 @@ priv fn json_quote(s: str) -> str {
         else if c < 32u8 { out.push(" "); i += 1u64 }
         else {
             let j0 = i + 1u64
-            let j = ceil_char_boundary_local(s.clone(), j0)
+            let j = ceil_char_boundary_local(s, j0)
             let end = if j <= i { j0 } else { j }
             let end2 = if end > n { n } else { end }
             out.push(s[i..end2].clone())
