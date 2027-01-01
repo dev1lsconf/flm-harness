@@ -81,15 +81,15 @@ test "tui chat input recalls prompt history with up and down" {
     update(mut state, TuiMsg.TurnDone { routed_via: "", served_model: "", elapsed_ms: 0u64, tokens: .None })
     let ev_up = terminal.Event.Key { code: terminal.KEY_UP, mods: 0u8, kind: terminal.KEY_PRESS }
     let ev_down = terminal.Event.Key { code: terminal.KEY_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_up, sink)
+    handle_event(mut state, ev_up, [], sink)
     assert state.input.text() == "segundo"
-    handle_event(mut state, ev_up, sink)
+    handle_event(mut state, ev_up, [], sink)
     assert state.input.text() == "primero"
-    handle_event(mut state, ev_up, sink)
+    handle_event(mut state, ev_up, [], sink)
     assert state.input.text() == "primero"
-    handle_event(mut state, ev_down, sink)
+    handle_event(mut state, ev_down, [], sink)
     assert state.input.text() == "segundo"
-    handle_event(mut state, ev_down, sink)
+    handle_event(mut state, ev_down, [], sink)
     assert state.input.text() == ""
     assert state.history_pos.is_none()
     std.sync.Sink.release(move sink)
@@ -239,7 +239,7 @@ test "tui file panel and approval flow" {
     assert modal_app.contains("aprobar write_file")
     assert modal_app.contains("+1")
     let ev_y = terminal.Event.Key { code: 'y', mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_y, sink)
+    handle_event(mut state, ev_y, [], sink)
     assert !state.approval_active
     match jobs.try_recv() {
         .Ok(job) => {
@@ -275,7 +275,7 @@ test "tui file panel and approval flow" {
     assert app.contains("DIFF")
     update(mut state, TuiMsg.ToolApproval { tool: "write_file", path: "src/b.ts", command: "", diff: "+x\n", added: 1u64, removed: 0u64 })
     let ev_a = terminal.Event.Key { code: 'a', mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_a, sink)
+    handle_event(mut state, ev_a, [], sink)
     assert !state.approval_active
     match jobs.try_recv() {
         .Ok(job) => assert job.decision == 3u8,
@@ -294,26 +294,26 @@ test "tui home menu uses j/k, space, enter and esc like gentle-ai" {
     let ev_space = terminal.Event.Key { code: ' ', mods: 0u8, kind: terminal.KEY_PRESS }
     let ev_enter = terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }
     let ev_esc = terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_j, sink)
+    handle_event(mut state, ev_j, [], sink)
     assert state.menu_cursor == 1u64
-    handle_event(mut state, ev_j, sink)
+    handle_event(mut state, ev_j, [], sink)
     assert state.menu_cursor == 2u64
-    handle_event(mut state, ev_space, sink)
+    handle_event(mut state, ev_space, [], sink)
     assert !state.policy.write
-    handle_event(mut state, ev_k, sink)
+    handle_event(mut state, ev_k, [], sink)
     assert state.menu_cursor == 1u64
-    handle_event(mut state, ev_enter, sink)
+    handle_event(mut state, ev_enter, [], sink)
     assert state.screen == Screen.Models
     match jobs.try_recv() {
         .Ok(job) => assert job.kind == JobKind.ListModels,
         .Err(_) => assert false,
     }
-    handle_event(mut state, ev_esc, sink)
+    handle_event(mut state, ev_esc, [], sink)
     assert state.screen == Screen.Home
     state.menu_cursor = 0u64
-    handle_event(mut state, ev_enter, sink)
+    handle_event(mut state, ev_enter, [], sink)
     assert state.screen == Screen.Chat
-    handle_event(mut state, ev_esc, sink)
+    handle_event(mut state, ev_esc, [], sink)
     assert state.screen == Screen.Home
     std.sync.Sink.release(move sink)
     std.sync.Channel.release(move jobs)
@@ -531,9 +531,9 @@ test "tui models picker selects model with j and enter" {
     assert state.models.len() == 2
     let ev_j = terminal.Event.Key { code: 'j', mods: 0u8, kind: terminal.KEY_PRESS }
     let ev_enter = terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_j, sink)
+    handle_event(mut state, ev_j, [], sink)
     assert state.model_cursor == 1u64
-    handle_event(mut state, ev_enter, sink)
+    handle_event(mut state, ev_enter, [], sink)
     assert state.model == "qwen-3.8-27b"
     assert state.screen == Screen.Home
     std.sync.Sink.release(move sink)
@@ -547,15 +547,15 @@ test "tui modes switch with shift+tab and /mode" {
     let jobs = std.sync.Channel.new<Job>(8u64)
     let sink = jobs.sink()
     let ev_backtab = terminal.Event.Key { code: terminal.KEY_TAB, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_backtab, sink)
+    handle_event(mut state, ev_backtab, [], sink)
     assert state.mode == AgentMode.Auto
     assert state.toast.contains("auto")
-    handle_event(mut state, ev_backtab, sink)
+    handle_event(mut state, ev_backtab, [], sink)
     assert state.mode == AgentMode.Yolo
-    handle_event(mut state, ev_backtab, sink)
+    handle_event(mut state, ev_backtab, [], sink)
     assert state.mode == AgentMode.Plan
     assert !state.policy.write && !state.policy.shell
-    handle_event(mut state, ev_backtab, sink)
+    handle_event(mut state, ev_backtab, [], sink)
     assert state.mode == AgentMode.Build
     assert state.policy.write && state.policy.shell
     assert submit_text(mut state, sink, "/mode plan") == tui.Action.Redraw
@@ -588,12 +588,12 @@ test "tui composer multiline and slash popup" {
     state.input.set_text("/mo")
     assert slash_query(state).is_some()
     let ev_tab = terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_tab, sink)
+    handle_event(mut state, ev_tab, [], sink)
     assert state.input.text() == "/mode "
     assert slash_query(state).is_none()
     state.input.set_text("hola")
     let ev_newline = terminal.Event.Key { code: terminal.KEY_ENTER, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_newline, sink)
+    handle_event(mut state, ev_newline, [], sink)
     assert state.input.line_count() == 2u64
     assert input_height(state) == 2u64
     state.input.set_text("a\nb\nc\nd\ne\nf")
@@ -610,7 +610,7 @@ test "tui cancel turn and shell approval modal scroll" {
     let jobs = std.sync.Channel.new<Job>(8u64)
     let sink = jobs.sink()
     let ev_esc = terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_esc, sink)
+    handle_event(mut state, ev_esc, [], sink)
     assert state.status == "canceling"
     match jobs.try_recv() {
         .Ok(job) => assert job.kind == JobKind.Cancel,
@@ -634,10 +634,10 @@ test "tui cancel turn and shell approval modal scroll" {
     }
     update(mut state, TuiMsg.ToolApproval { tool: "write_file", path: "a.txt", command: "", diff: long, added: 30u64, removed: 0u64 })
     let ev_pgdn = terminal.Event.Key { code: terminal.KEY_PAGE_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_pgdn, sink)
+    handle_event(mut state, ev_pgdn, [], sink)
     assert state.approval_scroll == 8u64
     let ev_y = terminal.Event.Key { code: 'y', mods: 0u8, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_y, sink)
+    handle_event(mut state, ev_y, [], sink)
     assert !state.approval_active
     match jobs.try_recv() {
         .Ok(job) => {
@@ -660,14 +660,14 @@ test "tui panel cycles cached files with tabs" {
     let jobs = std.sync.Channel.new<Job>(4u64)
     let sink = jobs.sink()
     let ev_n = terminal.Event.Key { code: 'n', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_n, sink)
+    handle_event(mut state, ev_n, [], sink)
     assert state.file_idx == 1u64
     let app = tui.TestApp.new<TuiMsg>(120u16, 40u16)
     app.draw { mut v => draw(mut state, mut v) }
     assert app.contains("b.txt")
     assert app.contains("‹ 2/2 ›")
     let ev_p = terminal.Event.Key { code: 'p', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_p, sink)
+    handle_event(mut state, ev_p, [], sink)
     assert state.file_idx == 0u64
     std.sync.Sink.release(move sink)
     std.sync.Channel.release(move jobs)
@@ -736,7 +736,7 @@ test "tui code fences numbers wrap rail empty state and copy" {
     let jobs = std.sync.Channel.new<Job>(4u64)
     let sink = jobs.sink()
     let ev_copy = terminal.Event.Key { code: 'y', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }
-    handle_event(mut state, ev_copy, sink)
+    handle_event(mut state, ev_copy, [], sink)
     assert state.clip_request.is_some()
     assert state.toast.contains("copiado")
     let user_state = initial_state("auto")

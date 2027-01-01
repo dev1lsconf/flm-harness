@@ -41,6 +41,15 @@ pub fn mode_cycle(mode: AgentMode) -> AgentMode {
     }
 }
 
+pub fn supports_vision(model: str) -> bool {
+    let m = std.text.ascii_lower_str(model.trim())
+    if m.contains("gpt-4o") || m.contains("gpt-4.1") || m.contains("gpt-5") { return true }
+    if m.contains("claude") || m.contains("gemini") { return true }
+    if m.contains("vision") || m.contains("llava") || m.contains("pixtral") || m.contains("moondream") { return true }
+    if m.contains("qwen-vl") || m.contains("qwen2-vl") { return true }
+    false
+}
+
 pub fn mode_policy(mode: AgentMode) -> ToolPolicy {
     match mode {
         .Plan => ToolPolicy { write: false, shell: false }
@@ -60,10 +69,10 @@ pub fn mode_shell_requires_approval(mode: AgentMode) -> bool {
 
 pub fn mode_system_prompt(mode: AgentMode) -> str {
     match mode {
-        .Plan => "You are a precise coding assistant running inside a terminal harness, currently in PLAN mode. You may only inspect the workspace with read_file and list_dir; do not modify files or run commands. Analyze the request and answer with a concrete, concise plan: the files involved, the approach and how to validate it."
-        .Build => "You are a precise coding assistant running inside a terminal harness, currently in BUILD mode. Use the provided tools to inspect and modify files or run commands when needed. File writes and shell commands are gated by explicit user approval in the harness; keep changes minimal and explain what you changed."
-        .Auto => "You are a precise coding assistant running inside a terminal harness, currently in AUTO mode. Write file changes directly with write_file when needed; shell commands still require user approval. Keep changes minimal and verify your work."
-        .Yolo => "You are a precise coding assistant running inside a terminal harness, currently in YOLO mode. Act autonomously: you may write files and run shell commands without asking for confirmation. Stay focused on the user's request and keep changes minimal."
+        .Plan => "You are a precise coding assistant running inside a terminal harness, currently in PLAN mode. You may inspect the workspace (read_file, list_dir) and search the web (web_search, web_fetch); do not modify files or run commands. Analyze the request and answer with a concrete, concise plan: the files involved, the approach and how to validate it."
+        .Build => "You are a precise coding assistant running inside a terminal harness, currently in BUILD mode. Use the provided tools to inspect files, search the web, modify files or run commands when needed. File writes and shell commands are gated by explicit user approval in the harness; keep changes minimal and explain what you changed."
+        .Auto => "You are a precise coding assistant running inside a terminal harness, currently in AUTO mode. Write file changes directly with write_file when needed; shell commands still require user approval. Use web_search/web_fetch when you need internet information. Keep changes minimal and verify your work."
+        .Yolo => "You are a precise coding assistant running inside a terminal harness, currently in YOLO mode. Act autonomously: you may write files and run shell commands without asking for confirmation. Use web_search/web_fetch when you need internet information. Stay focused on the user's request and keep changes minimal."
     }
 }
 
@@ -75,7 +84,7 @@ pub fn tool_specs_for_mode(mode: AgentMode) -> Vec<ToolSpec> {
     let out: Vec<ToolSpec> = []
     for spec in all {
         let name = spec.function.name
-        if name == "read_file" || name == "list_dir" {
+        if name == "read_file" || name == "list_dir" || name == "web_fetch" || name == "web_search" || name == "search_files" || name == "git_status" || name == "git_diff" || name == "git_log" || name == "blood_check" || name == "read_image" {
             out.push(spec.clone())
         }
     }

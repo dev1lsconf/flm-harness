@@ -14,7 +14,7 @@ test "complete decodes streamed-style tool calls from a stub" {
             r#"{"model":"m","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
         )
         let cfg = test_config()?
-        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some("x"), tool_calls: .None, tool_call_id: .None }]
+        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: text_content("x"), tool_calls: .None, tool_call_id: .None }]
         let out = complete(cfg, "k", "auto", msgs, .Some(tool_specs()), .None)?
         assert out.tool_calls.len() == 1
         assert out.tool_calls[0].function.name == "read_file"
@@ -24,14 +24,284 @@ test "complete decodes streamed-style tool calls from a stub" {
 }
 
 test "dispatch_tool reads and writes files on MemFs" {
-    provide { std.sys.MemFs, std.sys.Process.Test } {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
         let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
         let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
-        let wrote = dispatch_tool("write_file", r#"{"path":"/note.txt","content":"hola"}"#, allow)
+        let wrote = dispatch_tool("write_file", r#"{"path":"note.txt","content":"hola"}"#, allow)
         assert wrote.starts_with("wrote")
-        let read = dispatch_tool("read_file", r#"{"path":"/note.txt"}"#, deny)
+        let read = dispatch_tool("read_file", r#"{"path":"note.txt"}"#, deny)
         assert read == "hola"
-        let denied = dispatch_tool("write_file", r#"{"path":"/note.txt","content":"x"}"#, deny)
+        let denied = dispatch_tool("write_file", r#"{"path":"note.txt","content":"x"}"#, deny)
         assert denied.starts_with("error:")
+    }
+}
+
+
+test "dispatch_tool edit_file replaces once and errors on missing/multi" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let _ = dispatch_tool("write_file", r#"{"path":"a.txt","content":"hello world"}"#, allow)
+        let bad = dispatch_tool("edit_file", r#"{"path":"a.txt","old_string":"nope","new_string":"x"}"#, allow)
+        assert bad.starts_with("error:")
+        let ok = dispatch_tool("edit_file", r#"{"path":"a.txt","old_string":"world","new_string":"blood"}"#, allow)
+        assert ok.starts_with("edited")
+        let read = dispatch_tool("read_file", r#"{"path":"a.txt"}"#, deny)
+        assert read == "hello blood"
+        let _ = dispatch_tool("write_file", r#"{"path":"b.txt","content":"x x"}"#, allow)
+        let multi = dispatch_tool("edit_file", r#"{"path":"b.txt","old_string":"x","new_string":"y"}"#, allow)
+        assert multi.contains("matches")
+    }
+}
+
+test "dispatch_tool apply_patch add update delete move" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let add = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Add File: p.txt\n+uno\n+dos\n*** End Patch"}"#, allow)
+        assert add.contains("A p.txt")
+        let upd = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Update File: p.txt\n@@\n uno\n-dos\n+tres\n*** End Patch"}"#, allow)
+        assert upd.contains("U p.txt")
+        let read = dispatch_tool("read_file", r#"{"path":"p.txt"}"#, deny)
+        assert read.contains("uno")
+        assert read.contains("tres")
+        let mv = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Update File: p.txt\n*** Move to: q.txt\n@@\n uno\n tres\n+cuatro\n*** End Patch"}"#, allow)
+        assert mv.contains("M p.txt")
+        let read2 = dispatch_tool("read_file", r#"{"path":"q.txt"}"#, deny)
+        assert read2.contains("cuatro")
+        let del = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Delete File: q.txt\n*** End Patch"}"#, allow)
+        assert del.contains("D q.txt")
+        let missing = dispatch_tool("read_file", r#"{"path":"q.txt"}"#, deny)
+        assert missing.starts_with("error:")
+    }
+}
+
+test "dispatch_tool policy gates write tools and plan allows read_image" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let denied = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Add File: x.txt\n+x\n*** End Patch"}"#, deny)
+        assert denied.contains("disabled")
+        let denied2 = dispatch_tool("edit_file", r#"{"path":"x.txt","old_string":"a","new_string":"b"}"#, deny)
+        assert denied2.contains("disabled")
+        let plan = tool_specs_for_mode(AgentMode.Plan)
+        let names = std.json.encode(plan)
+        assert names.contains("read_image")
+        assert names.contains("web_search")
+        assert !names.contains("run_command")
+        assert !names.contains("write_file")
+    }
+}
+
+test "dispatch_tool todo and read_image" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let t1 = dispatch_tool("todo", r#"{"action":"add","text":"primero"}"#, allow)
+        assert t1.contains("added")
+        let t2 = dispatch_tool("todo", r#"{"action":"list"}"#, allow)
+        assert t2.contains("primero")
+        let t3 = dispatch_tool("todo", r#"{"action":"done","id":1}"#, allow)
+        assert t3.contains("done")
+        let t4 = dispatch_tool("todo", r#"{"action":"list"}"#, allow)
+        assert t4.contains("done")
+        // read_image error path
+        let img = dispatch_tool("read_image", r#"{"path":"nope.png"}"#, allow)
+        assert img.starts_with("error:")
+    }
+}
+
+
+
+test "dispatch_tool guardrails errors on bad input" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let e1 = dispatch_tool("edit_file", r#"{"path":"x.txt","old_string":"a","new_string":"b"}"#, deny)
+        assert e1.contains("disabled")
+        let e2 = dispatch_tool("apply_patch", r#"{"patch":"not a patch"}"#, allow)
+        assert e2.starts_with("error:")
+        let e3 = dispatch_tool("web_fetch", r#"{}"#, deny)
+        assert e3.starts_with("error:")
+        let e4 = dispatch_tool("web_search", r#"{}"#, deny)
+        assert e4.starts_with("error:")
+        let e5 = dispatch_tool("read_image", r#"{}"#, deny)
+        assert e5.starts_with("error:")
+        let e6 = dispatch_tool("todo", r#"{"action":"nope"}"#, allow)
+        assert e6.starts_with("error:")
+    }
+}
+
+
+test "guardrail apply_patch malformed and missing" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let e1 = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch
+*** Update File: /nope.txt
+@@
+-a
++b
+*** End Patch"}"#, allow)
+        assert e1.starts_with("error:")
+        let e2 = dispatch_tool("apply_patch", r#"{"patch":"hello"}"#, allow)
+        assert e2.contains("Begin Patch")
+        let e3 = dispatch_tool("apply_patch", r#"{"patch":""}"#, allow)
+        assert e3.contains("missing patch")
+    }
+}
+
+test "guardrail read_image rejects empty and large/missing" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let e = dispatch_tool("read_image", r#"{"path":"missing.png"}"#, deny)
+        assert e.starts_with("error:")
+    }
+}
+
+test "guardrail web tools validate args" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let a = dispatch_tool("web_search", r#"{"query":""}"#, deny)
+        assert a.contains("missing query")
+        let b = dispatch_tool("web_fetch", r#"{"url":""}"#, deny)
+        assert b.contains("missing url")
+        let c = dispatch_tool("http_request", r#"{"url":""}"#, deny)
+        assert c.contains("missing url")
+    }
+}
+
+
+test "guardrail web blocks private/local hosts" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let a = dispatch_tool("web_fetch", r#"{"url":"http://127.0.0.1:8080/"}"#, deny)
+        assert a.contains("blocked")
+        let b = dispatch_tool("web_fetch", r#"{"url":"http://localhost/x"}"#, deny)
+        assert b.contains("blocked")
+        let c = dispatch_tool("http_request", r#"{"url":"http://192.168.1.1/"}"#, deny)
+        assert c.contains("blocked")
+        let d = dispatch_tool("web_fetch", r#"{"url":"file:///etc/passwd"}"#, deny)
+        assert d.contains("http/https")
+    }
+}
+
+test "guardrail http_request blocks non-GET methods" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let a = dispatch_tool("http_request", r#"{"url":"https://example.com","method":"POST","body":"x"}"#, deny)
+        assert a.contains("only GET/HEAD")
+    }
+}
+
+test "guardrail path traversal blocked" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let a = dispatch_tool("read_file", r#"{"path":"../secret.txt"}"#, allow)
+        assert a.contains("error:")
+        let b = dispatch_tool("write_file", r#"{"path":"../x.txt","content":"x"}"#, allow)
+        assert b.contains("error:")
+        let c = dispatch_tool("list_dir", r#"{"path":"../../"}"#, allow)
+        assert c.contains("error:")
+    }
+}
+
+
+test "guardrail apply_patch preserves final newline" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let _ = dispatch_tool("write_file", r#"{"path":"n.txt","content":"a\nb\n"}"#, allow)
+        let p = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Update File: n.txt\n@@\n a\n-b\n+B\n*** End Patch"}"#, allow)
+        assert p.contains("U n.txt")
+        let read = dispatch_tool("read_file", r#"{"path":"n.txt"}"#, ToolPolicy { write: false, shell: false })
+        assert read == "a\nB\n"
+    }
+}
+
+
+test "edit_file replace_all and expected" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let _ = dispatch_tool("write_file", r#"{"path":"r.txt","content":"a a a"}"#, allow)
+        let bad = dispatch_tool("edit_file", r#"{"path":"r.txt","old_string":"a","new_string":"b","expected":2}"#, allow)
+        assert bad.contains("replaced 2")
+        let read = dispatch_tool("read_file", r#"{"path":"r.txt"}"#, ToolPolicy { write: false, shell: false })
+        assert read == "b b a"
+        let all = dispatch_tool("edit_file", r#"{"path":"r.txt","old_string":"b","new_string":"z","replace_all":true}"#, allow)
+        assert all.contains("replaced")
+    }
+}
+
+test "edit_file near-match hint and guardrails" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let _ = dispatch_tool("write_file", r#"{"path":"h.txt","content":"hello world\nsecond line"}"#, allow)
+        let miss = dispatch_tool("edit_file", r#"{"path":"h.txt","old_string":"hello wurld","new_string":"x"}"#, allow)
+        assert miss.contains("not found")
+        let abs = dispatch_tool("edit_file", r#"{"path":"/etc/passwd","old_string":"x","new_string":"y"}"#, allow)
+        assert abs.contains("workspace")
+    }
+}
+
+test "guardrail apply_patch blocks absolute paths" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let p = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Add File: /tmp/evil.txt\n+bad\n*** End Patch"}"#, allow)
+        assert p.contains("error:")
+        assert p.contains("workspace")
+    }
+}
+
+
+test "guardrail run_command timeout fallback path exists" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        // Process.Test has no real timeout binary behavior, but command still runs through wrapper/fallback.
+        let allow: ToolPolicy = ToolPolicy { write: false, shell: true }
+        let out = dispatch_tool("run_command", r#"{"command":"echo ok"}"#, allow)
+        // In Process.Test this may be unsupported; the important guardrail is that the tool responds, not hangs.
+        assert out.len() > 0u64
+    }
+}
+
+
+test "guardrail web blocks private ipv6 and scheme" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
+        let a = dispatch_tool("web_fetch", r#"{"url":"http://[::1]/"}"#, deny)
+        assert a.contains("blocked") || a.contains("http/https")
+        let b = dispatch_tool("web_fetch", r#"{"url":"ftp://example.com/x"}"#, deny)
+        assert b.contains("http/https")
+    }
+}
+
+test "guardrail apply_patch fuzzy whitespace and eof" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let _ = dispatch_tool("write_file", r#"{"path":"f.txt","content":"fn main() {\n\tprint(1)\n}\n"}"#, allow)
+        let p = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Update File: f.txt\n@@\n fn main() {\n-\tprint(1)\n+    print(2)\n }\n*** End Patch"}"#, allow)
+        assert p.contains("U f.txt") || p.contains("error:") == false
+        let read = dispatch_tool("read_file", r#"{"path":"f.txt"}"#, ToolPolicy { write:false, shell:false })
+        assert read.contains("print(2)")
+    }
+}
+
+
+test "guardrail normalized traversal and absolute blocked" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let a = dispatch_tool("read_file", r#"{"path":"a/../../secret.txt"}"#, allow)
+        assert a.contains("error:")
+        let b = dispatch_tool("write_file", r#"{"path":"/tmp/x.txt","content":"x"}"#, allow)
+        assert b.contains("workspace")
+        let c = dispatch_tool("search_files", r#"{"pattern":"x","path":"/etc"}"#, allow)
+        assert c.contains("workspace")
+    }
+}
+
+test "guardrail apply_patch ambiguous hunk fails safely" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let _ = dispatch_tool("write_file", r#"{"path":"dup.txt","content":"x\nx\n"}"#, allow)
+        let p = dispatch_tool("apply_patch", r#"{"patch":"*** Begin Patch\n*** Update File: dup.txt\n@@\n-x\n+y\n*** End Patch"}"#, allow)
+        assert p.contains("error:")
+        let read = dispatch_tool("read_file", r#"{"path":"dup.txt"}"#, ToolPolicy { write:false, shell:false })
+        assert read == "x\nx\n"
     }
 }

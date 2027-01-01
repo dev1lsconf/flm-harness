@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.dev/install.sh | bash
+          echo "$HOME/.blood/toolchains/current" >> "$GITHUB_PATH"
+      - name: Check
+        run: blood check
+      - name: Test
+        run: blood test

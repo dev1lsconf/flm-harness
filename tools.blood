@@ -12,6 +12,36 @@ pub struct WriteArgs { path: str, content: str }
 @derive(std.Json, Eq, Show)
 pub struct ShellArgs { command: str }
 
+@derive(std.Json, Eq, Show)
+pub struct WebFetchArgs { url: str }
+
+@derive(std.Json, Eq, Show)
+pub struct WebSearchArgs { query: str }
+
+@derive(std.Json, Eq, Show)
+pub struct EditArgs { path: str, old_string: str, new_string: str, replace_all: Option<bool> = .None, expected: Option<u64> = .None }
+
+@derive(std.Json, Eq, Show)
+pub struct SearchArgs { pattern: str, path: Option<str> = .None, glob: Option<str> = .None }
+
+@derive(std.Json, Eq, Show)
+pub struct GitArgs { args: Option<str> = .None }
+
+@derive(std.Json, Eq, Show)
+pub struct HttpArgs { url: str, method: Option<str> = .None, body: Option<str> = .None }
+
+@derive(std.Json, Eq, Show)
+pub struct ApplyPatchArgs { patch: str }
+
+@derive(std.Json, Eq, Show)
+pub struct BloodBuildArgs { out: Option<str> = .None }
+
+@derive(std.Json, Eq, Show)
+pub struct TodoArgs { action: str, text: Option<str> = .None, id: Option<u64> = .None }
+
+@derive(std.Json, Eq, Show)
+pub struct ReadImageArgs { path: str }
+
 pub fn tool_specs() -> Vec<ToolSpec> {
     [
         ToolSpec {
@@ -46,6 +76,118 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 parameters: r#"{"type":"object","properties":{"command":{"type":"string","description":"shell command line"}},"required":["command"]}"#
             }
         },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "web_fetch"
+                description: "Fetch a URL over HTTP/HTTPS and return the response body as text (truncated). Use to read a known page."
+                parameters: r#"{"type":"object","properties":{"url":{"type":"string","description":"http or https URL"}},"required":["url"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "web_search"
+                description: "Search the web and return results (title, URL, snippet). Use web_fetch to read a result page."
+                parameters: r#"{"type":"object","properties":{"query":{"type":"string","description":"search query"}},"required":["query"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "edit_file"
+                description: "Edit a UTF-8 text file by replacing an exact old_string with new_string. The old_string must match exactly once."
+                parameters: r#"{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"}},"required":["path","old_string","new_string"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "search_files"
+                description: "Search file contents with a regex pattern (uses rg if available, else grep). Returns matching lines."
+                parameters: r#"{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string","description":"directory or file, default ."},"glob":{"type":"string","description":"optional glob filter, e.g. *.blood"}},"required":["pattern"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "git_status"
+                description: "Show git status (short). Read-only."
+                parameters: r#"{"type":"object","properties":{"args":{"type":"string","description":"optional extra args"}}}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "git_diff"
+                description: "Show git diff. Read-only."
+                parameters: r#"{"type":"object","properties":{"args":{"type":"string","description":"optional extra args, e.g. --staged or a path"}}}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "git_log"
+                description: "Show recent git log. Read-only."
+                parameters: r#"{"type":"object","properties":{"args":{"type":"string","description":"optional extra args"}}}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "http_request"
+                description: "Make an HTTP request and return status/headers/body (text, truncated)."
+                parameters: r#"{"type":"object","properties":{"url":{"type":"string"},"method":{"type":"string","description":"GET (default) or POST"},"body":{"type":"string","description":"request body for POST"}},"required":["url"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "apply_patch"
+                description: "Apply a multi-file patch. Format: *** Begin Patch / *** Update File: path / @@ / -old / +new / *** End Patch. Supports Add/Update/Delete File and *** Move to:."
+                parameters: r#"{"type":"object","properties":{"patch":{"type":"string","description":"patch text in apply_patch format"}},"required":["patch"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "blood_check"
+                description: "Run 'blood check' for the current project. Read-only."
+                parameters: r#"{"type":"object","properties":{}}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "blood_test"
+                description: "Run 'blood test' for the current project."
+                parameters: r#"{"type":"object","properties":{}}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "blood_build"
+                description: "Run 'blood build' for the current project."
+                parameters: r#"{"type":"object","properties":{"out":{"type":"string","description":"optional output path (default: flm)"}}}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "todo"
+                description: "Manage a simple task list (file .flm/todo.json). Actions: list, add (text), done (id), clear."
+                parameters: r#"{"type":"object","properties":{"action":{"type":"string"},"text":{"type":"string"},"id":{"type":"integer"}},"required":["action"]}"#
+            }
+        },
+        ToolSpec {
+            kind: "function"
+            function: ToolFunctionSpec {
+                name: "read_image"
+                description: "Read a local image file and return it as a data URL (base64) for visual inspection. Supports png/jpg/gif/webp."
+                parameters: r#"{"type":"object","properties":{"path":{"type":"string","description":"path to image file"}},"required":["path"]}"#
+            }
+        },
     ]
 }
 
@@ -75,7 +217,7 @@ pub struct ToolPolicy {
     shell: bool
 }
 
-pub fn dispatch_tool(name: str, arguments: str, policy: ToolPolicy) -> str needs { std.sys.Fs, std.sys.Process } {
+pub fn dispatch_tool(name: str, arguments: str, policy: ToolPolicy) -> str needs { std.sys.Fs, std.sys.Process, http.Client } {
     match name {
         "read_file" => tool_read_file(arguments)
         "list_dir" => tool_list_dir(arguments)
@@ -89,24 +231,52 @@ pub fn dispatch_tool(name: str, arguments: str, policy: ToolPolicy) -> str needs
         } else {
             "error: run_command is disabled; pass --shell to allow it"
         }
+        "web_fetch" => tool_web_fetch(arguments)
+        "web_search" => tool_web_search(arguments)
+        "edit_file" => if policy.write {
+            tool_edit_file(arguments)
+        } else {
+            "error: edit_file is disabled; pass --write to allow it"
+        }
+        "search_files" => tool_search_files(arguments)
+        "git_status" => tool_git("status", arguments)
+        "git_diff" => tool_git("diff", arguments)
+        "git_log" => tool_git("log", arguments)
+        "http_request" => tool_http_request(arguments)
+        "apply_patch" => if policy.write {
+            tool_apply_patch(arguments)
+        } else {
+            "error: apply_patch is disabled; pass --write to allow it"
+        }
+        "blood_check" => tool_blood("check", arguments)
+        "blood_test" => tool_blood("test", arguments)
+        "blood_build" => if policy.write { tool_blood("build", arguments) } else { "error: blood_build is disabled; pass --write to allow it" }
+        "todo" => if policy.write { tool_todo(arguments) } else { "error: todo is disabled in read-only mode; pass --write to allow it" }
+        "read_image" => tool_read_image(arguments)
         _ => "error: unknown tool $name"
     }
 }
 
-priv fn tool_read_file(arguments: str) -> str needs { std.sys.Fs } {
+priv fn tool_read_file(arguments: str) -> str needs { std.sys.Fs, std.sys.Process } {
     let args = std.json.decode<ReadArgs>(arguments) ?? ReadArgs { path: "" }
     if args.path.len() == 0 { return "error: missing path argument" }
-    let text = std.sys.Fs.read_text(args.path) catch {
+    let path = match normalize_rel_path(args.path.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths)" }
+    if !path_within_workspace(path.clone()) { return "error: path escapes workspace: ${path}" }
+    if path_has_symlink_component(path.clone()) { return "error: refusing symlink path: ${path}" }
+    let text = std.sys.Fs.read_text(path.clone()) catch {
         std.sys.IoError { path, .. } => "error: cannot read $path"
         std.Malformed { .. } => "error: file is not valid UTF-8"
     }
     clip(text)
 }
 
-priv fn tool_list_dir(arguments: str) -> str needs { std.sys.Fs } {
+priv fn tool_list_dir(arguments: str) -> str needs { std.sys.Fs, std.sys.Process } {
     let args = std.json.decode<ListArgs>(arguments) ?? ListArgs { path: "" }
-    let dir = if args.path.len() == 0 { "." } else { args.path }
-    let got: Result<Vec<std.sys.DirEntry>, str> = try { .Ok(std.sys.Fs.list(dir)?) } catch {
+    let raw = if args.path.len() == 0 { "." } else { args.path }
+    let dir = match normalize_rel_path(raw.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths)" }
+    if !path_within_workspace(dir.clone()) { return "error: path escapes workspace: ${dir}" }
+    if path_has_symlink_component(dir.clone()) { return "error: refusing symlink path: ${dir}" }
+    let got: Result<Vec<std.sys.DirEntry>, str> = try { .Ok(std.sys.Fs.list(dir.clone())?) } catch {
         std.sys.IoError { path, .. } => .Err("error: cannot list $path")
     }
     match got {
@@ -121,32 +291,78 @@ priv fn tool_list_dir(arguments: str) -> str needs { std.sys.Fs } {
     }
 }
 
-priv fn tool_write_file(arguments: str) -> str needs { std.sys.Fs } {
+priv fn tool_write_file(arguments: str) -> str needs { std.sys.Fs, std.sys.Process } {
     let args = std.json.decode<WriteArgs>(arguments) ?? WriteArgs { path: "", content: "" }
     if args.path.len() == 0 { return "error: missing path argument" }
+    let path = match normalize_rel_path(args.path.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths)" }
+    if !path_within_workspace(path.clone()) { return "error: path escapes workspace: ${path}" }
+    let parent = parent_dir_lex(path.clone())
+    if !path_within_workspace(parent.clone()) { return "error: path escapes workspace: ${path}" }
+    if path_has_symlink_component(path.clone()) { return "error: refusing symlink path: ${path}" }
     let got: Result<(), str> = try {
-        std.sys.Fs.write_atomic(args.path, std.bytes.of_str(args.content))? 
+        std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str(args.content))? 
         .Ok(())
     } catch {
         std.sys.IoError { path, .. } => .Err("error: cannot write $path")
     }
     match got {
         .Err(msg) => msg
-        .Ok(()) => "wrote ${args.content.len()} bytes to ${args.path}"
+        .Ok(()) => "wrote ${args.content.len()} bytes to ${path}"
+    }
+}
+
+priv fn run_with_timeout(cmd: std.sys.Command, timeout_secs: u64) -> Result<std.sys.Output, str> needs { std.sys.Process } {
+    // best-effort timeout: wrap with timeout binary when available; fallback to direct run
+    let wrapped = std.sys.command("timeout")
+    wrapped.args.push("--signal=KILL")
+    wrapped.args.push("${timeout_secs}s")
+    wrapped.args.push("--")
+    wrapped.args.push(cmd.program.clone())
+    for a in cmd.args.clone() { wrapped.args.push(a.clone()) }
+    let got: Result<std.sys.Output, str> = try { .Ok(std.sys.Process.run(wrapped)?) } catch {
+        std.sys.Nonzero { output } => .Ok(output)
+        std.sys.IoError { .. } => .Err("__NO_TIMEOUT__")
+    }
+    match got {
+        .Err(msg) => {
+            if msg == "__NO_TIMEOUT__" {
+                let direct: Result<std.sys.Output, str> = try { .Ok(std.sys.Process.run(cmd)?) } catch {
+                    std.sys.Nonzero { output } => .Ok(output)
+                    std.sys.IoError { path, .. } => .Err("error: could not run command: $path")
+                }
+                direct
+            } else { .Err(msg) }
+        }
+        .Ok(out) => .Ok(out)
     }
 }
 
 priv fn tool_run_command(arguments: str) -> str needs { std.sys.Process } {
     let args = std.json.decode<ShellArgs>(arguments) ?? ShellArgs { command: "" }
     if args.command.len() == 0 { return "error: missing command argument" }
-    let cmd = std.sys.command("sh")
+    let command = args.command.clone()
+    let cmd = std.sys.command("timeout")
+    cmd.args.push("--signal=KILL")
+    cmd.args.push("30s")
+    cmd.args.push("--")
+    cmd.args.push("sh")
     cmd.args.push("-c")
-    cmd.args.push(args.command)
+    cmd.args.push(command.clone())
     let got: Result<std.sys.Output, str> = try {
         .Ok(std.sys.Process.run(cmd)?)
     } catch {
         std.sys.Nonzero { output } => .Ok(output)
-        std.sys.IoError { path, .. } => .Err("error: could not run command: $path")
+        std.sys.IoError { .. } => {
+            // fallback without timeout binary
+            let cmd2 = std.sys.command("sh")
+            cmd2.args.push("-c")
+            cmd2.args.push(command)
+            let got2: Result<std.sys.Output, str> = try { .Ok(std.sys.Process.run(cmd2)?) } catch {
+                std.sys.Nonzero { output } => .Ok(output)
+                std.sys.IoError { path, .. } => .Err("error: could not run command: $path")
+            }
+            match got2 { .Err(m) => return m, .Ok(o) => .Ok(o) }
+        }
     }
     match got {
         .Err(msg) => msg
@@ -163,4 +379,1442 @@ priv fn tool_run_command(arguments: str) -> str needs { std.sys.Process } {
             text
         }
     }
+}
+
+
+priv fn url_encode(s: str) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c = s.byte(i)
+        let ok = (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 45u8 || c == 95u8 || c == 46u8 || c == 126u8
+        if ok {
+            out.push(s[i..i+1u64].clone())
+        } else if c == 32u8 {
+            out.push("+")
+        } else {
+            let hex = "0123456789ABCDEF"
+            let hi = (c / 16u8).to_u64()
+            let lo = (c % 16u8).to_u64()
+            out.push("%")
+            out.push(hex[hi..hi+1u64].clone())
+            out.push(hex[lo..lo+1u64].clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn ascii_lower(s: str) -> str { std.text.ascii_lower_str(s) }
+
+priv fn url_host(url: str) -> str {
+    let rest = url.clone()
+    let slash = index_of_str(rest.clone(), "://")
+    let after = match slash {
+        .Some(i) => rest[i + 3u64..].clone()
+        .None => rest.clone()
+    }
+    let end = after.len()
+    let i: u64 = 0u64
+    while i < after.len() {
+        let c = after.byte(i)
+        if c == 47u8 || c == 63u8 || c == 35u8 { end = i; break }
+        i += 1u64
+    }
+    let hostport = after[0..end].clone()
+    let at = index_of_str(hostport.clone(), "@")
+    let hp = match at { .Some(p) => hostport[p + 1u64..].clone(), .None => hostport }
+    if hp.starts_with("[") {
+        let rb = index_of_str(hp.clone(), "]")
+        return match rb { .Some(p) => hp[1u64..p].clone(), .None => hp }
+    }
+    let colon = index_of_str(hp.clone(), ":")
+    match colon { .Some(p) => hp[0..p].clone(), .None => hp }
+}
+
+priv fn is_private_ip_literal(host: str) -> bool {
+    let h = ascii_lower(host.trim())
+    if h.len() == 0u64 { return true }
+    if h == "localhost" || h == "localhost.localdomain" || h.ends_with(".localhost") || h.ends_with(".local") { return true }
+    if h == "::1" || h == "0.0.0.0" || h == "::" || h.starts_with("fe80:") || h.starts_with("fc") || h.starts_with("fd") { return true }
+    let parts: Vec<str> = [p.clone() for p in h.split(".")]
+    if parts.len() == 4u64 {
+        let a = parts[0].clone()
+        let b = parts[1].clone()
+        let all_num = true
+        for part in parts.clone() {
+            let pi: u64 = 0u64
+            if part.len() == 0u64 { all_num = false }
+            while pi < part.len() {
+                let ch = part.byte(pi)
+                if ch < 48u8 || ch > 57u8 { all_num = false }
+                pi += 1u64
+            }
+        }
+        if all_num {
+            let a0: u64 = a.parse_u64() catch { _ => 999u64 }
+            let b0: u64 = b.parse_u64() catch { _ => 999u64 }
+            if a0 == 127u64 { return true }
+            if a0 == 10u64 { return true }
+            if a0 == 0u64 { return true }
+            if a0 == 169u64 && b0 == 254u64 { return true }
+            if a0 == 192u64 && b0 == 168u64 { return true }
+            if a0 == 172u64 && b0 >= 16u64 && b0 <= 31u64 { return true }
+            if a0 == 100u64 && b0 >= 64u64 && b0 <= 127u64 { return true }
+            if a0 >= 224u64 { return true } // multicast/reserved
+            if a0 == 255u64 { return true }
+        }
+    }
+    false
+}
+
+priv fn resolve_public_ip(host: str) -> Result<str, str> needs { std.sys.Process } {
+    let h = host.trim().clone()
+    if h.len() == 0u64 { return .Err("error: empty host") }
+    if is_private_ip_literal(h.clone()) { return .Err("error: blocked private/local host: ${h}") }
+    let cmd = std.sys.command("getent")
+    cmd.args.push("ahosts")
+    cmd.args.push(h.clone())
+    let got = run_with_timeout(cmd, 2u64)
+    match got {
+        .Err(_) => .Err("__NO_GETENT__")
+        .Ok(out) => {
+            match out.status { .Code { code } => { if code != 0 { return .Err("error: cannot resolve host: ${h}") } }, _ => { return .Err("error: cannot resolve host: ${h}") } }
+            let text = out.stdout
+            let lines: Vec<str> = [line.clone() for line in text.split("\n")]
+            let i: u64 = 0u64
+            let first_public = ""
+            while i < lines.len() {
+                let line = lines[i].trim().clone()
+                if line.len() > 0u64 {
+                    let parts: Vec<str> = [p.clone() for p in line.split(" ")]
+                    if parts.len() > 0u64 {
+                        let ip = parts[0].trim().clone()
+                        if ip.len() > 0u64 {
+                            if is_private_ip_literal(ip.clone()) { return .Err("error: blocked host resolving to private/local IP: ${h} -> ${ip}") }
+                            if first_public.len() == 0u64 { first_public = ip.clone() }
+                        }
+                    }
+                }
+                i += 1u64
+            }
+            if first_public.len() == 0u64 { return .Err("error: cannot resolve host: ${h}") }
+            .Ok(first_public)
+        }
+    }
+}
+
+priv fn host_resolves_private(host: str) -> bool needs { std.sys.Process } {
+    let r = resolve_public_ip(host)
+    match r {
+        .Err(msg) => { if msg == "__NO_GETENT__" { false } else { true } }
+        .Ok(_) => false
+    }
+}
+
+priv fn safe_http_url(url: str) -> Result<(), str> needs { std.sys.Process } {
+    let u = url.trim()
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return .Err("error: only http/https URLs are allowed")
+    }
+    let host = url_host(u.clone())
+    if is_private_ip_literal(host.clone()) {
+        return .Err("error: blocked private/local host: ${host}")
+    }
+    if host_resolves_private(host.clone()) {
+        return .Err("error: blocked host resolving to private/local IP: ${host}")
+    }
+    .Ok(())
+}
+
+priv fn strip_tags(html: str) -> str {
+    let out = ""
+    let in_tag = false
+    let i: u64 = 0u64
+    while i < html.len() {
+        let c = html.byte(i)
+        if c == 60u8 { in_tag = true; i += 1u64; continue }
+        if c == 62u8 { in_tag = false; i += 1u64; continue }
+        if !in_tag {
+            if c == 38u8 {
+                let rest = html[i..]
+                if rest.starts_with("&amp;") { out.push("&"); i += 5u64; continue }
+                if rest.starts_with("&lt;") { out.push("<"); i += 4u64; continue }
+                if rest.starts_with("&gt;") { out.push(">"); i += 4u64; continue }
+                if rest.starts_with("&quot;") { out.push("\""); i += 6u64; continue }
+                if rest.starts_with("&#x27;") { out.push("'"); i += 6u64; continue }
+                if rest.starts_with("&nbsp;") { out.push(" "); i += 6u64; continue }
+            }
+            let clen: u64 = if c < 128u8 { 1u64 } else if c < 224u8 { 2u64 } else if c < 240u8 { 3u64 } else { 4u64 }
+            let end = if i + clen > html.len() { html.len() } else { i + clen }
+            out.push(html[i..end].clone())
+            i = end
+            continue
+        }
+        i += 1u64
+    }
+    out.trim().clone()
+}
+
+pub fn index_of_str(hay: str, needle: str) -> Option<u64> {
+    if needle.len() == 0u64 { return .Some(0u64) }
+    if needle.len() > hay.len() { return .None }
+    let i: u64 = 0u64
+    let limit: u64 = hay.len() - needle.len()
+    while i <= limit {
+        let ok = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if hay.byte(i + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn between(hay: str, start: str, end: str, from: u64) -> Option<(str, u64)> {
+    let sub = hay[from..]
+    let s0 = index_of_str(sub, start)
+    match s0 {
+        .None => .None
+        .Some(sidx) => {
+            let a = from + sidx + start.len()
+            let rest = hay[a..]
+            let e0 = index_of_str(rest, end)
+            match e0 {
+                .None => .None
+                .Some(eidx) => .Some((hay[a..a + eidx].clone(), a + eidx + end.len()))
+            }
+        }
+    }
+}
+
+priv fn parse_http_status_and_location(raw: str) -> (u64, str) {
+    let lines: Vec<str> = [line.clone() for line in raw.replace("\r\n", "\n").split("\n")]
+    let status: u64 = 0u64
+    let loc = ""
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line = lines[i].clone()
+        let low = ascii_lower(line.clone())
+        if low.starts_with("http/") {
+            let parts: Vec<str> = [p.clone() for p in line.split(" ")]
+            if parts.len() >= 2u64 { status = parts[1].clone().parse_u64() catch { _ => 0u64 } }
+        }
+        if low.starts_with("location:") {
+            loc = line[9..].trim().clone()
+        }
+        i += 1u64
+    }
+    (status, loc)
+}
+
+priv fn url_port(url: str) -> str {
+    let u = url.trim().clone()
+    if u.starts_with("https://") {
+        let h = url_host(u.clone())
+        // check explicit port in hostport
+        let rest = u[8..].clone()
+        let end = rest.len()
+        let i: u64 = 0u64
+        while i < rest.len() { let c = rest.byte(i); if c == 47u8 || c == 63u8 || c == 35u8 { end = i; break }; i += 1u64 }
+        let hostport = rest[0..end].clone()
+        let colon = index_of_str(hostport.clone(), ":")
+        match colon { .Some(p) => hostport[p+1u64..].clone(), .None => "443" }
+    } else {
+        let rest = if u.starts_with("http://") { u[7..].clone() } else { u.clone() }
+        let end = rest.len()
+        let i: u64 = 0u64
+        while i < rest.len() { let c = rest.byte(i); if c == 47u8 || c == 63u8 || c == 35u8 { end = i; break }; i += 1u64 }
+        let hostport = rest[0..end].clone()
+        let colon = index_of_str(hostport.clone(), ":")
+        match colon { .Some(p) => hostport[p+1u64..].clone(), .None => "80" }
+    }
+}
+
+priv fn curl_fetch_no_redirects(url: str) -> Result<(u64, str, str), str> needs { std.sys.Process } {
+    let host = url_host(url.clone())
+    let port = url_port(url.clone())
+    let pinned = resolve_public_ip(host.clone())
+    let cmd = std.sys.command("curl")
+    cmd.args.push("-sS")
+    cmd.args.push("-i")
+    cmd.args.push("--max-redirs")
+    cmd.args.push("0")
+    cmd.args.push("--proto")
+    cmd.args.push("=http,https")
+    cmd.args.push("--max-time")
+    cmd.args.push("20")
+    match pinned {
+        .Ok(ip) => {
+            // pin DNS to prevent TOCTOU/rebinding between check and connect
+            let resolve_arg = "${host}:${port}:${ip}"
+            cmd.args.push("--resolve")
+            cmd.args.push(resolve_arg)
+        }
+        .Err(msg) => {
+            if msg != "__NO_GETENT__" { return .Err(msg) }
+            // no getent: continue with literal/private checks already done
+        }
+    }
+    cmd.args.push("--")
+    cmd.args.push(url.clone())
+    let got = run_with_timeout(cmd, 25u64)
+    match got {
+        .Err(msg) => .Err(msg)
+        .Ok(out) => {
+            let raw = out.stdout
+            let sep = index_of_str(raw.clone(), "\n\n")
+            let sep2 = index_of_str(raw.clone(), "\r\n\r\n")
+            let split_at2: u64 = match sep2 { .Some(p) => p, .None => raw.len() }
+            let hdr_end2: u64 = match sep2 { .Some(p) => p + 4u64, .None => raw.len() }
+            let split_at: u64 = match sep { .Some(p) => if p < split_at2 { p } else { split_at2 }, .None => split_at2 }
+            let hdr_end: u64 = match sep { .Some(p) => if p < split_at2 { p + 2u64 } else { hdr_end2 }, .None => hdr_end2 }
+            let headers = if split_at < raw.len() { raw[0..split_at].clone() } else { raw.clone() }
+            let body = if hdr_end <= raw.len() { raw[hdr_end..].clone() } else { "" }
+            let meta = parse_http_status_and_location(headers)
+            .Ok((meta.0, meta.1, body))
+        }
+    }
+}
+
+priv fn tool_web_fetch(arguments: str) -> str needs { http.Client, std.sys.Process } {
+    let args = std.json.decode<WebFetchArgs>(arguments) ?? WebFetchArgs { url: "" }
+    if args.url.len() == 0u64 { return "error: missing url argument" }
+    let safe = safe_http_url(args.url.clone())
+    match safe { .Err(msg) => { return msg }, .Ok(()) => {} }
+    let current = args.url.clone()
+    let hops: u64 = 0u64
+    while hops < 5u64 {
+        let c = curl_fetch_no_redirects(current.clone())
+        match c {
+            .Ok(res) => {
+                let status = res.0
+                let loc = res.1
+                let body = res.2
+                if status >= 300u64 && status < 400u64 && loc.len() > 0u64 {
+                    let next = loc.clone()
+                    // resolve relative redirects against current URL; only http/https allowed
+                    if next.starts_with("/") {
+                        // origin-relative
+                        let scheme_end = index_of_str(current.clone(), "://")
+                        match scheme_end {
+                            .Some(i) => {
+                                let scheme = current[0..i+3u64].clone()
+                                let host = url_host(current.clone())
+                                let next2 = ""
+                                next2.push(scheme)
+                                next2.push(host)
+                                next2.push(next)
+                                next = next2
+                            }
+                            .None => { return "error: blocked redirect: cannot resolve relative location" }
+                        }
+                    } else if !(next.starts_with("http://") || next.starts_with("https://")) {
+                        return "error: blocked redirect to non-http(s) location: ${next}"
+                    }
+                    let safe2 = safe_http_url(next.clone())
+                    match safe2 { .Err(msg) => { return "error: blocked redirect: ${msg}" }, .Ok(()) => {} }
+                    current = next
+                    hops += 1u64
+                    continue
+                }
+                let text = strip_tags(body)
+                return "status: ${status}\nurl: ${current}\n\n${clip(text)}"
+            }
+            .Err(msg) => {
+                // fallback only when curl unavailable
+                if msg.contains("could not run command") {
+                    let req = http.ClientRequest.get(args.url).with_timeout(http.ClientTimeout { total_ms: 20_000 }).with_max_response_bytes(2 * 1024 * 1024)
+                    let got: Result<http.ClientResponse, str> = try { .Ok(http.Client.execute(req)?) } catch {
+                        http.ClientError.Request { url, kind, .. } => .Err("error: request $url: ${std.text.show(kind)}")
+                        http.ClientError.Response { url, status, kind, .. } => .Err("error: response $status from $url: ${std.text.show(kind)}")
+                    }
+                    match got {
+                        .Err(m2) => { return m2 }
+                        .Ok(resp) => {
+                            let body = resp.text() catch { _ => "" }
+                            let text = strip_tags(body)
+                            return "status: ${resp.status}\nurl: ${args.url}\n\n${clip(text)}"
+                        }
+                    }
+                }
+                return msg
+            }
+        }
+    }
+    "error: too many redirects"
+}
+
+priv fn tool_web_search(arguments: str) -> str needs { http.Client, std.sys.Process } {
+    let args = std.json.decode<WebSearchArgs>(arguments) ?? WebSearchArgs { query: "" }
+    if args.query.len() == 0u64 { return "error: missing query argument" }
+    let q = url_encode(args.query)
+    let url = "https://html.duckduckgo.com/html/?q=${q}"
+    let safe = safe_http_url(url.clone())
+    match safe { .Err(msg) => { return msg }, .Ok(()) => {} }
+    let req0 = http.ClientRequest.get(url.clone())
+    let req1 = req0.with_header("User-Agent", "flm-harness/0.1") catch { _ => http.ClientRequest.get(url.clone()) }
+    let req = req1.with_timeout(http.ClientTimeout { total_ms: 20_000 }).with_max_response_bytes(2 * 1024 * 1024)
+    let got: Result<http.ClientResponse, str> = try { .Ok(http.Client.execute(req)?) } catch {
+        http.ClientError.Request { url: u, kind, .. } => .Err("error: request $u: ${std.text.show(kind)}")
+        http.ClientError.Response { url: u, status, kind, .. } => .Err("error: response $status from $u: ${std.text.show(kind)}")
+    }
+    match got {
+        .Err(msg) => msg
+        .Ok(resp) => {
+            let body = resp.text() catch { _ => "" }
+            if !resp.is_ok() {
+                return "error: search status ${resp.status}\n${clip(strip_tags(body))}"
+            }
+            let out = "search: ${args.query}\n"
+            let pos: u64 = 0u64
+            let n: u64 = 0u64
+            while n < 8u64 {
+                let m = between(body, "class=\"result__a\"", "</a>", pos)
+                match m {
+                    .None => { break }
+                    .Some(pair) => {
+                        let chunk = pair.0
+                        let next = pair.1
+                        pos = next
+                        let href_m = between(chunk.clone(), "href=\"", "\"", 0u64)
+                        let title = {
+                            let tp: u64 = 0u64
+                            let found: bool = false
+                            let j: u64 = 0u64
+                            while j < chunk.len() { if chunk.byte(j) == 62u8 { tp = j; found = true }; j += 1u64 }
+                            if found { strip_tags(chunk[tp + 1u64..].clone()) } else { strip_tags(chunk.clone()) }
+                        }
+                        let href = match href_m { .Some(hp) => hp.0, .None => "" }
+                        let sn = between(body, "class=\"result__snippet\"", "</a>", if next > 30u64 { next - 30u64 } else { 0u64 })
+                        let snippet = match sn {
+                            .Some(sp) => {
+                                let sc = sp.0
+                                let tp: u64 = 0u64
+                                let found: bool = false
+                                let j: u64 = 0u64
+                                while j < sc.len() { if sc.byte(j) == 62u8 { tp = j; found = true }; j += 1u64 }
+                                if found { strip_tags(sc[tp + 1u64..].clone()) } else { strip_tags(sc) }
+                            }
+                            .None => ""
+                        }
+                        if href.len() > 0u64 && title.len() > 0u64 {
+                            n += 1u64
+                            out.push("${n}. ${title}\n   ${href}\n")
+                            if snippet.len() > 0u64 { out.push("   ${snippet}\n") }
+                        }
+                    }
+                }
+            }
+            if n == 0u64 { out.push("(no results parsed; use web_fetch on a known URL)\n") }
+            clip(out)
+        }
+    }
+}
+
+
+priv fn count_matches(hay: str, needle: str) -> u64 {
+    if needle.len() == 0u64 { return 0u64 }
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    let limit: u64 = if hay.len() >= needle.len() { hay.len() - needle.len() } else { 0u64 }
+    while i <= limit {
+        let ok = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if hay.byte(i + j) != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { n += 1u64; i += needle.len() } else { i += 1u64 }
+        if hay.len() < needle.len() { break }
+    }
+    n
+}
+
+priv fn replace_once(hay: str, old: str, neu: str) -> Option<str> {
+    let pos = index_of_str(hay, old)
+    match pos {
+        .None => .None
+        .Some(i) => .Some("${hay[0..i]}${neu}${hay[i + old.len()..]}")
+    }
+}
+
+priv fn tool_edit_file(arguments: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let args = std.json.decode<EditArgs>(arguments) ?? EditArgs { path: "", old_string: "", new_string: "", replace_all: .None, expected: .None }
+    if args.path.len() == 0u64 { return "error: missing path argument" }
+    let path = match normalize_rel_path(args.path.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths)" }
+    if !path_within_workspace(path.clone()) { return "error: path escapes workspace: ${path}" }
+    if path_has_symlink_component(path.clone()) { return "error: refusing symlink path: ${path}" }
+    if args.old_string.len() == 0u64 { return "error: missing old_string argument" }
+    if args.old_string == args.new_string { return "error: old_string and new_string are identical" }
+    let text = std.sys.Fs.read_text(path.clone()) catch {
+        std.sys.IoError { path, .. } => return "error: cannot read $path"
+        std.Malformed { .. } => return "error: file is not valid UTF-8"
+    }
+    if text.len() > 1024u64 * 1024u64 { return "error: file too large to edit (>1MB)" }
+    let n = count_matches(text.clone(), args.old_string.clone())
+    if n == 0u64 {
+        let hint = near_match_hint(text.clone(), args.old_string.clone())
+        if hint.len() > 0u64 { return "error: old_string not found in ${path}. closest match: ${hint}" }
+        return "error: old_string not found in ${path}"
+    }
+    let replace_all = match args.replace_all { .Some(v) => v, .None => false }
+    let expected = match args.expected { .Some(v) => v, .None => if replace_all { n } else { 1u64 } }
+    if !replace_all && expected == 1u64 && n != 1u64 {
+        return "error: old_string matches ${n} times in ${path}; provide a more specific match or set replace_all/expected"
+    }
+    if n < expected { return "error: old_string matches ${n} times but expected ${expected} in ${path}" }
+    let updated = if replace_all || expected == n {
+        text.replace(args.old_string.clone(), args.new_string.clone())
+    } else {
+        replace_n(text.clone(), args.old_string.clone(), args.new_string.clone(), expected)
+    }
+    let got: Result<(), str> = try {
+        std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str(updated.clone()))?
+        .Ok(())
+    } catch {
+        std.sys.IoError { path, .. } => .Err("error: cannot write $path")
+    }
+    match got {
+        .Err(msg) => msg
+        .Ok(()) => "edited ${path} (replaced ${expected} match(es), ${updated.len()} bytes)"
+    }
+}
+
+priv fn replace_n(hay: str, needle: str, repl: str, n: u64) -> str {
+    if needle.len() == 0u64 || n == 0u64 { return hay.clone() }
+    let out = ""
+    let i: u64 = 0u64
+    let done: u64 = 0u64
+    while i < hay.len() {
+        if done < n && i + needle.len() <= hay.len() && hay[i..i+needle.len()] == needle {
+            out.push(repl.clone())
+            i += needle.len()
+            done += 1u64
+        } else {
+            out.push(hay[i..i+1u64].clone())
+            i += 1u64
+        }
+    }
+    out
+}
+
+priv fn near_match_hint(hay: str, needle: str) -> str {
+    let needle_line = first_line(needle.trim())
+    if needle_line.len() < 4u64 { return "" }
+    let lines: Vec<str> = [line.clone() for line in hay.split("\n")]
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let l = lines[i].trim()
+        if l == needle_line.trim() || l.contains(needle_line.trim()) {
+            return "line ${i + 1u64}: ${clip(lines[i].clone())}"
+        }
+        i += 1u64
+    }
+    ""
+}
+
+priv fn first_line(s: str) -> str {
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s.byte(i) == 10u8 { return s[0..i].clone() }
+        i += 1u64
+    }
+    s.clone()
+}
+
+priv fn output_text_limited(output: std.sys.Output, max_lines: u64) -> str {
+    let text = ""
+    if output.stdout.len() > 0u64 { text.push(output.stdout) }
+    if output.stderr.len() > 0u64 {
+        if text.len() > 0u64 { text.push("\n") }
+        text.push("stderr:\n")
+        text.push(output.stderr)
+    }
+    if text.len() == 0u64 { return "ok (no output)" }
+    // limit lines
+    let lines: Vec<str> = [line.clone() for line in text.split("\n")]
+    if lines.len() <= max_lines { return clip(text) }
+    let out = ""
+    let i: u64 = 0u64
+    while i < max_lines && i < lines.len() { out.push(lines[i].clone()); out.push("\n"); i += 1u64 }
+    out.push("... (${lines.len() - max_lines} more lines)")
+    clip(out)
+}
+
+priv fn run_cmd_timed(cmd: std.sys.Command, timeout_secs: u64) -> str needs { std.sys.Process } {
+    let got = run_with_timeout(cmd, timeout_secs)
+    match got {
+        .Err(msg) => msg
+        .Ok(output) => {
+            let timed_out = match output.status {
+                .Code { code } => code == 124 || code == 137
+                _ => false
+            }
+            if timed_out {
+                let base = output_text_limited(output, 200u64)
+                return "error: command timed out after ${timeout_secs}s\n${base}"
+            }
+            output_text_limited(output, 200u64)
+        }
+    }
+}
+
+priv fn run_cmd(cmd: std.sys.Command) -> str needs { std.sys.Process } {
+    run_cmd_timed(cmd, 20u64)
+}
+
+priv fn join_lines_slash(parts: Vec<str>) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if i > 0u64 { out.push("/") }
+        out.push(parts[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+priv fn normalize_rel_path(p: str) -> Option<str> {
+    // lexical normalization: rejects absolute/home/NUL/traversal escape
+    if p.len() == 0u64 { return .Some(".") }
+    let t = p.trim().clone()
+    if t.len() == 0u64 { return .Some(".") }
+    if t.contains("\0") { return .None }
+    if t.starts_with("~") { return .None }
+    if t.starts_with("/") { return .None }
+    if t.len() >= 2u64 {
+        let c1 = t.byte(1)
+        if c1 == 58u8 { return .None }
+    }
+    let parts: Vec<str> = [part.clone() for part in t.replace("\\", "/").split("/")]
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < parts.len() {
+        let part = parts[i].trim().clone()
+        if part.len() == 0u64 || part == "." {
+            // skip
+        } else if part == ".." {
+            if out.len() == 0u64 { return .None }
+            let rebuilt: Vec<str> = []
+            let j: u64 = 0u64
+            while j + 1u64 < out.len() { rebuilt.push(out[j].clone()); j += 1u64 }
+            out = rebuilt
+        } else {
+            out.push(part)
+        }
+        i += 1u64
+    }
+    if out.len() == 0u64 { return .Some(".") }
+    .Some(join_lines_slash(out))
+}
+
+priv fn safe_rel_path(p: str) -> bool {
+    let n = normalize_rel_path(p)
+    match n { .Some(_) => true, .None => false }
+}
+
+priv fn realpath_cmd(path: str) -> Option<str> needs { std.sys.Process } {
+    // best-effort canonical path resolution (symlink escape guard)
+    let cmd = std.sys.command("realpath")
+    cmd.args.push("-m")
+    cmd.args.push(path.clone())
+    let got = run_with_timeout(cmd, 2u64)
+    match got {
+        .Ok(out) => {
+            match out.status {
+                .Code { code } => {
+                    if code == 0 {
+                        let t = out.stdout.trim().clone()
+                        if t.len() > 0u64 { return .Some(t) }
+                    }
+                }
+                _ => {}
+            }
+        }
+        .Err(_) => {}
+    }
+    // fallback: readlink -f
+    let cmd2 = std.sys.command("readlink")
+    cmd2.args.push("-f")
+    cmd2.args.push(path.clone())
+    let got2 = run_with_timeout(cmd2, 2u64)
+    match got2 {
+        .Ok(out) => {
+            match out.status {
+                .Code { code } => {
+                    if code == 0 {
+                        let t = out.stdout.trim().clone()
+                        if t.len() > 0u64 { return .Some(t) }
+                    }
+                }
+                _ => {}
+            }
+        }
+        .Err(_) => {}
+    }
+    .None
+}
+
+priv fn workspace_root() -> Option<str> needs { std.sys.Process } {
+    realpath_cmd(".")
+}
+
+priv fn parent_dir_lex(path: str) -> str {
+    let bytes = path.clone()
+    let n = bytes.len()
+    if n == 0u64 { return "." }
+    let i: u64 = n
+    while i > 0u64 {
+        i -= 1u64
+        if bytes.byte(i) == 47u8 {
+            if i == 0u64 { return "/" }
+            return bytes[0..i].clone()
+        }
+    }
+    "."
+}
+
+priv fn shell_test_works() -> bool needs { std.sys.Process } {
+    // Probe: in real shell, missing path is not a symlink. In Process.Test mocks this may lie.
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("test -L \"$1\"")
+    cmd.args.push("sh")
+    cmd.args.push("__flm_no_such_symlink_probe__")
+    let got = run_with_timeout(cmd, 2u64)
+    match got {
+        .Ok(out) => {
+            match out.status {
+                .Code { code } => code != 0
+                _ => false
+            }
+        }
+        .Err(_) => false
+    }
+}
+
+priv fn path_has_symlink_component(path: str) -> bool needs { std.sys.Process } {
+    // best-effort: reject any existing symlink component in the path.
+    // Fail-open when shell-test is unavailable/unreliable; lexical+realpath guards remain.
+    if !shell_test_works() { return false }
+    let norm = normalize_rel_path(path.clone())
+    let p = match norm { .Some(v) => v, .None => return true }
+    if p == "." { return false }
+    let cur = ""
+    let parts: Vec<str> = [part.clone() for part in p.split("/")]
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if cur.len() == 0u64 { cur = parts[i].clone() } else { let nxt = cur.clone(); nxt.push("/"); nxt.push(parts[i].clone()); cur = nxt }
+        let cmd = std.sys.command("sh")
+        cmd.args.push("-c")
+        cmd.args.push("test -L \"$1\"")
+        cmd.args.push("sh")
+        cmd.args.push(cur.clone())
+        let got = run_with_timeout(cmd, 2u64)
+        match got {
+            .Ok(out) => {
+                match out.status { .Code { code } => { if code == 0 { return true } }, _ => {} }
+            }
+            .Err(_) => {}
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn path_within_workspace(path: str) -> bool needs { std.sys.Process } {
+    let norm = normalize_rel_path(path.clone())
+    match norm {
+        .None => return false
+        .Some(_) => {}
+    }
+    // lexical confinement is the primary guard; realpath is best-effort when available
+    let root = workspace_root()
+    match root {
+        .None => return true
+        .Some(r) => {
+            let target = realpath_cmd(path.clone())
+            let resolved = match target {
+                .Some(t) => {
+                    let v: Option<str> = .Some(t)
+                    v
+                }
+                .None => {
+                    let pd = parent_dir_lex(path.clone())
+                    realpath_cmd(pd)
+                }
+            }
+            match resolved {
+                .None => true
+                .Some(t) => {
+                    if t == r { return true }
+                    let prefix = r.clone()
+                    prefix.push("/")
+                    t.starts_with(prefix)
+                }
+            }
+        }
+    }
+}
+
+priv fn split_args(s: str) -> Vec<str> {
+    // Minimal shell-like split: whitespace, single/double quotes.
+    let out: Vec<str> = []
+    let cur = ""
+    let i: u64 = 0u64
+    let quote: u8 = 0u8
+    while i < s.len() {
+        let c = s.byte(i)
+        if quote != 0u8 {
+            if c == quote { quote = 0u8 }
+            else { cur.push(s[i..i+1u64].clone()) }
+            i += 1u64
+            continue
+        }
+        if c == 34u8 || c == 39u8 { quote = c; i += 1u64; continue }
+        if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 {
+            if cur.len() > 0u64 { out.push(cur.clone()); cur = "" }
+        } else {
+            cur.push(s[i..i+1u64].clone())
+        }
+        i += 1u64
+    }
+    if cur.len() > 0u64 { out.push(cur) }
+    out
+}
+
+priv fn tool_search_files(arguments: str) -> str needs { std.sys.Process } {
+    let args = std.json.decode<SearchArgs>(arguments) ?? SearchArgs { pattern: "", path: .None, glob: .None }
+    if args.pattern.len() == 0u64 { return "error: missing pattern argument" }
+    let raw_path = match args.path { .Some(p) => if p.len() > 0u64 { p } else { "." }, .None => "." }
+    let path = match normalize_rel_path(raw_path.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths)" }
+    if !path_within_workspace(path.clone()) { return "error: path escapes workspace: ${path}" }
+    if path_has_symlink_component(path.clone()) { return "error: refusing symlink path: ${path}" }
+    match args.glob {
+        .Some(g) => {
+            if g.len() > 0u64 {
+                let _g = match normalize_rel_path(g.clone()) { .Some(_) => "ok", .None => return "error: glob must be inside the workspace (workspace-relative only)" }
+            }
+        }
+        .None => {}
+    }
+    // prefer rg; fall back to grep
+    let rg = std.sys.command("rg")
+    rg.args.push("-n")
+    rg.args.push("--no-heading")
+    rg.args.push("--color")
+    rg.args.push("never")
+    rg.args.push("--max-count")
+    rg.args.push("200")
+    match args.glob {
+        .Some(g) => { if g.len() > 0u64 { rg.args.push("--glob"); rg.args.push(g.clone()) } }
+        .None => {}
+    }
+    rg.args.push("--")
+    rg.args.push(args.pattern.clone())
+    rg.args.push(path.clone())
+    let got: Result<std.sys.Output, str> = try { .Ok(std.sys.Process.run(rg)?) } catch {
+        std.sys.Nonzero { output } => .Ok(output)
+        std.sys.IoError { .. } => .Err("__NO_RG__")
+    }
+    match got {
+        .Ok(output) => output_text_limited(output, 200u64)
+        .Err(msg) => {
+            if msg != "__NO_RG__" { return msg }
+            let grep = std.sys.command("grep")
+            grep.args.push("-RIn")
+            grep.args.push("-m")
+            grep.args.push("200")
+            grep.args.push("--")
+            grep.args.push(args.pattern)
+            grep.args.push(path)
+            run_cmd_timed(grep, 20u64)
+        }
+    }
+}
+
+priv fn tool_git(sub: str, arguments: str) -> str needs { std.sys.Process } {
+    let args = std.json.decode<GitArgs>(arguments) ?? GitArgs { args: .None }
+    let extra = match args.args { .Some(a) => a.trim().clone(), .None => "" }
+    let cmd = std.sys.command("git")
+    if sub == "status" {
+        cmd.args.push("status")
+        cmd.args.push("--short")
+    } else if sub == "diff" {
+        cmd.args.push("diff")
+    } else if sub == "log" {
+        cmd.args.push("log")
+        cmd.args.push("--oneline")
+        cmd.args.push("-n")
+        cmd.args.push("20")
+    } else {
+        cmd.args.push("status")
+        cmd.args.push("--short")
+    }
+    // pass extra args as quote-aware tokens (no shell)
+    if extra.len() > 0u64 {
+        let parts = split_args(extra)
+        for p in parts { cmd.args.push(p.clone()) }
+    }
+    run_cmd(cmd)
+}
+
+priv fn tool_http_request(arguments: str) -> str needs { http.Client, std.sys.Process } {
+    let args = std.json.decode<HttpArgs>(arguments) ?? HttpArgs { url: "", method: .None, body: .None }
+    if args.url.len() == 0u64 { return "error: missing url argument" }
+    let method = match args.method { .Some(m) => std.text.ascii_upper_str(m.trim()), .None => "GET" }
+    if method != "GET" && method != "HEAD" { return "error: only GET/HEAD allowed for http_request (use run_command+curl for other methods)" }
+    let safe = safe_http_url(args.url.clone())
+    match safe {
+        .Err(msg) => { return msg }
+        .Ok(()) => {}
+    }
+    let req = if method == "POST" {
+        let b = match args.body { .Some(x) => x, .None => "" }
+        http.ClientRequest.post(args.url).with_text_body(b).with_timeout(http.ClientTimeout { total_ms: 20_000 }).with_max_response_bytes(2 * 1024 * 1024)
+    } else {
+        http.ClientRequest.get(args.url).with_timeout(http.ClientTimeout { total_ms: 20_000 }).with_max_response_bytes(2 * 1024 * 1024)
+    }
+    let got: Result<http.ClientResponse, str> = try { .Ok(http.Client.execute(req)?) } catch {
+        http.ClientError.Request { url, kind, .. } => .Err("error: request $url: ${std.text.show(kind)}")
+        http.ClientError.Response { url, status, kind, .. } => .Err("error: response $status from $url: ${std.text.show(kind)}")
+    }
+    match got {
+        .Err(msg) => msg
+        .Ok(resp) => {
+            let body = resp.text() catch { _ => "" }
+            "status: ${resp.status}\nurl: ${args.url}\n\n${clip(body)}"
+        }
+    }
+}
+
+
+priv fn starts_with_str(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        if s.byte(i) != prefix.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn join_lines(lines: Vec<str>) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < lines.len() {
+        out.push(lines[i].clone())
+        if i + 1u64 < lines.len() { out.push("\n") }
+        i += 1u64
+    }
+    out
+}
+
+priv fn trim_end_ws(s: str) -> str {
+    let end = s.len()
+    while end > 0u64 {
+        let c = s.byte(end - 1u64)
+        if c == 32u8 || c == 9u8 || c == 13u8 { end -= 1u64 } else { break }
+    }
+    s[0..end].clone()
+}
+priv fn trim_ws(s: str) -> str { s.trim().clone() }
+priv fn norm_ws(s: str) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    let prev_space = true
+    while i < s.len() {
+        let c = s.byte(i)
+        let is_sp = c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
+        if is_sp {
+            if !prev_space { out.push(" ") }
+            prev_space = true
+        } else {
+            out.push(s[i..i+1u64].clone())
+            prev_space = false
+        }
+        i += 1u64
+    }
+    out.trim().clone()
+}
+priv fn eq_mode(a: str, b: str, mode: u64) -> bool {
+    if mode == 0u64 { return a == b }
+    if mode == 1u64 { return trim_end_ws(a) == trim_end_ws(b) }
+    if mode == 2u64 { return trim_ws(a) == trim_ws(b) }
+    norm_ws(a) == norm_ws(b)
+}
+priv fn find_subseq_mode(lines: Vec<str>, pat: Vec<str>, start: u64, mode: u64) -> Option<u64> {
+    if pat.len() == 0u64 { return .Some(start) }
+    if lines.len() < pat.len() { return .None }
+    let limit: u64 = lines.len() - pat.len()
+    let i: u64 = start
+    while i <= limit {
+        let ok = true
+        let j: u64 = 0u64
+        while j < pat.len() {
+            if !eq_mode(lines[i + j].clone(), pat[j].clone(), mode) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return .Some(i) }
+        i += 1u64
+        if lines.len() < pat.len() { break }
+    }
+    .None
+}
+priv fn count_subseq_mode(lines: Vec<str>, pat: Vec<str>, start: u64, mode: u64) -> u64 {
+    if pat.len() == 0u64 { return 0u64 }
+    if lines.len() < pat.len() { return 0u64 }
+    let limit: u64 = lines.len() - pat.len()
+    let i: u64 = start
+    let n: u64 = 0u64
+    while i <= limit {
+        let ok = true
+        let j: u64 = 0u64
+        while j < pat.len() {
+            if !eq_mode(lines[i + j].clone(), pat[j].clone(), mode) { ok = false; break }
+            j += 1u64
+        }
+        if ok { n += 1u64; i += pat.len() } else { i += 1u64 }
+        if lines.len() < pat.len() { break }
+    }
+    n
+}
+priv fn find_subseq_best(lines: Vec<str>, pat: Vec<str>, start: u64) -> Option<u64> {
+    // modes: 0 exact, 1 trim-end, 2 trim, 3 normalized whitespace
+    let mode: u64 = 0u64
+    while mode < 4u64 {
+        let a = find_subseq_mode(lines.clone(), pat.clone(), start, mode)
+        match a { .Some(i) => {
+            let total = count_subseq_mode(lines.clone(), pat.clone(), 0u64, mode)
+            if total > 1u64 && start == 0u64 { return .None }
+            return .Some(i)
+        }, .None => {} }
+        let b = find_subseq_mode(lines.clone(), pat.clone(), 0u64, mode)
+        match b { .Some(i) => {
+            let total = count_subseq_mode(lines.clone(), pat.clone(), 0u64, mode)
+            if total > 1u64 { return .None }
+            return .Some(i)
+        }, .None => {} }
+        // EOF fallback
+        if pat.len() <= lines.len() {
+            let tail_start = lines.len() - pat.len()
+            let e = find_subseq_mode(lines.clone(), pat.clone(), tail_start, mode)
+            match e { .Some(i) => return .Some(i), .None => {} }
+        }
+        mode += 1u64
+    }
+    .None
+}
+
+priv fn apply_update_chunks(original: str, chunks: Vec<Vec<str>>) -> Result<str, str> {
+    let use_crlf = original.contains("\r\n")
+    let norm = original.replace("\r\n", "\n")
+    let had_final_nl = norm.ends_with("\n")
+    let lines: Vec<str> = [line.clone() for line in norm.split("\n")]
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < lines.len() { out.push(lines[i].clone()); i += 1u64 }
+    // drop synthetic trailing empty from split when original ended with newline
+    if had_final_nl && out.len() > 0u64 && out[out.len() - 1u64].len() == 0u64 {
+        // keep as representation; join_lines will handle
+    }
+
+    let cursor: u64 = 0u64
+    let ci: u64 = 0u64
+    while ci < chunks.len() {
+        let chunk = chunks[ci].clone()
+        let old_lines: Vec<str> = []
+        let new_lines: Vec<str> = []
+        let k: u64 = 0u64
+        while k < chunk.len() {
+            let line = chunk[k].clone().replace("\r", "")
+            if line.len() == 0u64 {
+                old_lines.push("".clone()); new_lines.push("".clone())
+            } else {
+                let tag = line.byte(0)
+                let body = if line.len() > 1u64 { line[1..].clone() } else { "" }
+                if tag == 32u8 {
+                    old_lines.push(body.clone()); new_lines.push(body)
+                } else if tag == 45u8 {
+                    old_lines.push(body)
+                } else if tag == 43u8 {
+                    new_lines.push(body)
+                } else {
+                    old_lines.push(line.clone()); new_lines.push(line.clone())
+                }
+            }
+            k += 1u64
+        }
+        if old_lines.len() == 0u64 && new_lines.len() == 0u64 { ci += 1u64; continue }
+        // keep cursor within bounds
+        let cur = if cursor > out.len() { out.len() } else { cursor }
+        let pos = find_subseq_best(out.clone(), old_lines.clone(), cur)
+        match pos {
+            .None => { return .Err("context not found for hunk") }
+            .Some(at) => {
+                let rebuilt: Vec<str> = []
+                let m: u64 = 0u64
+                while m < at { rebuilt.push(out[m].clone()); m += 1u64 }
+                let n: u64 = 0u64
+                while n < new_lines.len() { rebuilt.push(new_lines[n].clone()); n += 1u64 }
+                let tail: u64 = at + old_lines.len()
+                let t: u64 = tail
+                while t < out.len() { rebuilt.push(out[t].clone()); t += 1u64 }
+                out = rebuilt
+                cursor = at + new_lines.len()
+            }
+        }
+        ci += 1u64
+    }
+    let mut_res = join_lines(out)
+    // preserve final newline behavior
+    if had_final_nl && !mut_res.ends_with("\n") { mut_res.push("\n") }
+    if !had_final_nl && mut_res.ends_with("\n") { mut_res = mut_res[0..mut_res.len()-1u64].clone() }
+    if use_crlf { mut_res = mut_res.replace("\n", "\r\n") }
+    .Ok(mut_res)
+}
+
+priv fn tool_apply_patch(arguments: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let args = std.json.decode<ApplyPatchArgs>(arguments) ?? ApplyPatchArgs { patch: "" }
+    if args.patch.len() == 0u64 { return "error: missing patch argument" }
+    let patch = args.patch.replace("\r\n", "\n")
+    let lines: Vec<str> = [line.clone() for line in patch.split("\n")]
+    let i: u64 = 0u64
+    while i < lines.len() && !starts_with_str(lines[i].clone(), "*** Begin Patch") { i += 1u64 }
+    if i >= lines.len() { return "error: invalid patch: missing *** Begin Patch" }
+    i += 1u64
+    // parse into planned operations (atomic: validate/compute first, then write)
+    let results: Vec<str> = []
+    let writes: Vec<(str, str)> = []
+    let removes: Vec<str> = []
+    while i < lines.len() {
+        let line = lines[i].clone()
+        if starts_with_str(line.clone(), "*** End Patch") { break }
+        if starts_with_str(line.clone(), "*** Add File: ") {
+            let raw_path = line[14..].trim().clone()
+            let path = match normalize_rel_path(raw_path.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths): ${raw_path}" }
+            if !path_within_workspace(path.clone()) { return "error: path escapes workspace: ${path}" }
+                    i += 1u64
+            let content = ""
+            while i < lines.len() {
+                let l = lines[i].clone()
+                if starts_with_str(l.clone(), "*** ") { break }
+                if l.len() > 0u64 && l.byte(0) == 43u8 { content.push(l[1..].clone()) } else { content.push(l.clone()) }
+                content.push("\n")
+                i += 1u64
+            }
+            writes.push((path.clone(), content))
+            results.push("A ${path}")
+            continue
+        }
+        if starts_with_str(line.clone(), "*** Delete File: ") {
+            let raw_path = line[17..].trim().clone()
+            let path = match normalize_rel_path(raw_path.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths): ${raw_path}" }
+            if !path_within_workspace(path.clone()) { return "error: path escapes workspace: ${path}" }
+                    i += 1u64
+            removes.push(path.clone())
+            results.push("D ${path}")
+            continue
+        }
+        if starts_with_str(line.clone(), "*** Update File: ") {
+            let raw_path = line[17..].trim().clone()
+            let path = match normalize_rel_path(raw_path.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths): ${raw_path}" }
+            if !path_within_workspace(path.clone()) { return "error: path escapes workspace: ${path}" }
+                    i += 1u64
+            let move_to: Option<str> = .None
+            if i < lines.len() && starts_with_str(lines[i].clone(), "*** Move to: ") {
+                let mt_raw = lines[i].clone()[13..].trim().clone()
+                let mt = match normalize_rel_path(mt_raw.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths): ${mt_raw}" }
+                if !path_within_workspace(mt.clone()) { return "error: path escapes workspace: ${mt}" }
+                            move_to = .Some(mt)
+                i += 1u64
+            }
+            let chunks: Vec<Vec<str>> = []
+            let cur: Vec<str> = []
+            let anchor: str = ""
+            let eof_anchor = false
+            while i < lines.len() {
+                let l = lines[i].clone()
+                if starts_with_str(l.clone(), "*** ") { break }
+                if starts_with_str(l.clone(), "@@") {
+                    if cur.len() > 0u64 { chunks.push(cur.clone()); cur = [] }
+                    // @@ anchor hint: use text after @@ as cursor hint
+                    let hint = l.trim().clone()
+                    if hint.len() > 2u64 { anchor = hint[2..].trim().clone() }
+                    i += 1u64
+                    continue
+                }
+                if starts_with_str(l.clone(), "*** End of File") { eof_anchor = true; i += 1u64; continue }
+                cur.push(l)
+                i += 1u64
+            }
+            let _ = anchor
+            let _eof = eof_anchor
+            if cur.len() > 0u64 { chunks.push(cur.clone()) }
+            let original = std.sys.Fs.read_text(path.clone()) catch { std.sys.IoError { path, .. } => return "error: cannot read $path", std.Malformed { .. } => return "error: file is not valid UTF-8" }
+            let applied = apply_update_chunks(original, chunks)
+            match applied {
+                .Err(msg) => { return "error: ${msg} in ${path}" }
+                .Ok(next) => {
+                    let out_path = match move_to.clone() { .Some(m) => m, .None => path.clone() }
+                    writes.push((out_path.clone(), next))
+                    match move_to {
+                        .Some(m) => { if m != path { removes.push(path.clone()) }; results.push("M ${path} -> ${m}") }
+                        .None => results.push("U ${path}")
+                    }
+                }
+            }
+            continue
+        }
+        i += 1u64
+    }
+    if results.len() == 0u64 { return "error: no file operations found in patch" }
+    // transactional apply: journal + backups before mutation
+    let backups: Vec<(str, str, bool)> = [] // (path, old_content, existed)
+    let seen: Vec<str> = []
+    let bk_i: u64 = 0u64
+    while bk_i < writes.len() {
+        let p = writes[bk_i].0.clone()
+        let already = false
+        let si: u64 = 0u64
+        while si < seen.len() {
+            if seen[si] == p { already = true }
+            si += 1u64
+        }
+        if !already {
+            let existed = std.sys.Fs.exists(p.clone()) catch { _ => false }
+            let old = if existed { (std.sys.Fs.read_text(p.clone()) catch { _ => "" }) } else { "" }
+            backups.push((p.clone(), old, existed))
+            seen.push(p.clone())
+        }
+        bk_i += 1u64
+    }
+    let rk_i: u64 = 0u64
+    while rk_i < removes.len() {
+        let p = removes[rk_i].clone()
+        let already = false
+        let si: u64 = 0u64
+        while si < seen.len() {
+            if seen[si] == p { already = true }
+            si += 1u64
+        }
+        if !already {
+            let existed = std.sys.Fs.exists(p.clone()) catch { _ => false }
+            let old = if existed { (std.sys.Fs.read_text(p.clone()) catch { _ => "" }) } else { "" }
+            backups.push((p.clone(), old, existed))
+            seen.push(p.clone())
+        }
+        rk_i += 1u64
+    }
+
+    let _ = std.sys.Fs.make_dir_all(".flm") catch { _ => () }
+    let journal = ".flm/patch-journal.txt"
+    let jtxt = "patch-journal-v1\n${std.text.join(results.clone(), "\n")}"
+    let _jw: Result<(), str> = try { std.sys.Fs.write_atomic(journal, std.bytes.of_str(jtxt))?; .Ok(()) } catch { _ => .Err("e") }
+
+    let wi: u64 = 0u64
+    while wi < writes.len() {
+        let p = writes[wi].0.clone()
+        let c = writes[wi].1.clone()
+        let w: Result<(), str> = try { std.sys.Fs.write_atomic(p.clone(), std.bytes.of_str(c))?; .Ok(()) } catch { std.sys.IoError { path, .. } => .Err("error: cannot write $path") }
+        match w {
+            .Err(e) => {
+                let bi: i64 = (backups.len().to_i64()) - 1i64
+                while bi >= 0i64 {
+                    let bp = backups[bi.to_u64()].0.clone()
+                    let bc = backups[bi.to_u64()].1.clone()
+                    let be = backups[bi.to_u64()].2
+                    if be { let _rb: Result<(), str> = try { std.sys.Fs.write_atomic(bp.clone(), std.bytes.of_str(bc))?; .Ok(()) } catch { _ => .Err("x") } }
+                    else { let _r: Result<(), str> = try { std.sys.Fs.remove(bp.clone())?; .Ok(()) } catch { _ => .Ok(()) } }
+                    bi -= 1i64
+                }
+                let _ = std.sys.Fs.remove(journal) catch { _ => () }
+                return e
+            }
+            .Ok(()) => {}
+        }
+        wi += 1u64
+    }
+    let ri: u64 = 0u64
+    while ri < removes.len() {
+        let p = removes[ri].clone()
+        let d: Result<(), str> = try { std.sys.Fs.remove(p.clone())?; .Ok(()) } catch { std.sys.IoError { path, .. } => .Err("error: cannot remove $path") }
+        match d {
+            .Err(e) => {
+                let bi: i64 = (backups.len().to_i64()) - 1i64
+                while bi >= 0i64 {
+                    let bp = backups[bi.to_u64()].0.clone()
+                    let bc = backups[bi.to_u64()].1.clone()
+                    let be = backups[bi.to_u64()].2
+                    if be { let _rb: Result<(), str> = try { std.sys.Fs.write_atomic(bp.clone(), std.bytes.of_str(bc))?; .Ok(()) } catch { _ => .Err("x") } }
+                    else { let _r: Result<(), str> = try { std.sys.Fs.remove(bp.clone())?; .Ok(()) } catch { _ => .Ok(()) } }
+                    bi -= 1i64
+                }
+                let _ = std.sys.Fs.remove(journal) catch { _ => () }
+                return e
+            }
+            .Ok(()) => {}
+        }
+        ri += 1u64
+    }
+    let _ = std.sys.Fs.remove(journal) catch { _ => () }
+    let out = "applied patch:\n"
+    let k: u64 = 0u64
+    while k < results.len() { out.push(results[k].clone()); out.push("\n"); k += 1u64 }
+    out
+}
+
+
+priv fn tool_blood(action: str, arguments: str) -> str needs { std.sys.Process } {
+    if action == "check" {
+        let cmd = std.sys.command("blood")
+        cmd.args.push("check")
+        return run_cmd_timed(cmd, 120u64)
+    }
+    if action == "test" {
+        let cmd = std.sys.command("blood")
+        cmd.args.push("test")
+        return run_cmd_timed(cmd, 120u64)
+    }
+    if action == "build" {
+        let args = std.json.decode<BloodBuildArgs>(arguments) ?? BloodBuildArgs { out: .None }
+        let out = match args.out { .Some(o) => if o.len() > 0u64 { o } else { "flm" }, .None => "flm" }
+        let safe = out.replace("/", "_").replace("..", "_").replace(" ", "_")
+        let cmd = std.sys.command("blood")
+        cmd.args.push("build")
+        cmd.args.push("-o")
+        cmd.args.push(safe)
+        return run_cmd_timed(cmd, 120u64)
+    }
+    "error: unknown blood action"
+}
+
+priv fn todo_path() -> str { ".flm/todo.json" }
+
+priv fn todo_load() -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(todo_path()) catch { _ => return [] }
+    // very small parser: lines formatted as "id|status|text"
+    let lines: Vec<str> = [line.clone() for line in text.split("\n")]
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let l = lines[i].trim().clone()
+        if l.len() > 0u64 { out.push(l) }
+        i += 1u64
+    }
+    out
+}
+
+priv fn todo_save(items: Vec<str>) needs { std.sys.Fs } {
+    let _ = std.sys.Fs.make_dir_all(".flm") catch { _ => () }
+    let text = join_lines(items)
+    let got: Result<(), str> = try { std.sys.Fs.write_atomic(todo_path(), std.bytes.of_str(text))?; .Ok(()) } catch { _ => .Err("err") }
+    match got { .Ok(()) => () , .Err(_) => () }
+}
+
+priv fn tool_todo(arguments: str) -> str needs { std.sys.Fs } {
+    let args = std.json.decode<TodoArgs>(arguments) ?? TodoArgs { action: "list", text: .None, id: .None }
+    let action = args.action.trim().clone()
+    let items = todo_load()
+    if action == "list" {
+        if items.len() == 0u64 { return "todo: (empty)" }
+        let out = "todo:\n"
+        let i: u64 = 0u64
+        while i < items.len() { out.push(items[i].clone()); out.push("\n"); i += 1u64 }
+        return out
+    }
+    if action == "add" {
+        let text = match args.text { .Some(t) => t.trim().clone(), .None => "" }
+        if text.len() == 0u64 { return "error: todo add needs text" }
+        let id = items.len() + 1u64
+        let line = "${id}|open|${text}"
+        let next: Vec<str> = []
+        let i: u64 = 0u64
+        while i < items.len() { next.push(items[i].clone()); i += 1u64 }
+        next.push(line.clone())
+        todo_save(next)
+        return "added: ${line}"
+    }
+    if action == "done" {
+        let id = match args.id { .Some(v) => v, .None => 0u64 }
+        if id == 0u64 { return "error: todo done needs id" }
+        let next: Vec<str> = []
+        let i: u64 = 0u64
+        let found = false
+        while i < items.len() {
+            let l = items[i].clone()
+            let prefix = "${id}|"
+            if starts_with_str(l.clone(), prefix) {
+                // replace status
+                // format id|status|text
+                let rest = l[prefix.len()..].clone()
+                let bar = index_of_str(rest.clone(), "|")
+                let text = match bar { .Some(p) => rest[p+1u64..].clone(), .None => rest }
+                next.push("${id}|done|${text}")
+                found = true
+            } else {
+                next.push(l)
+            }
+            i += 1u64
+        }
+        todo_save(next)
+        if found { return "done: ${id}" } else { return "error: todo id not found: ${id}" }
+    }
+    if action == "clear" {
+        todo_save([])
+        return "todo cleared"
+    }
+    "error: unknown todo action (use list|add|done|clear)"
+}
+
+
+priv fn mime_for_path(path: str) -> str {
+    let lower = std.text.ascii_lower_str(path.trim())
+    if lower.ends_with(".png") { return "image/png" }
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") { return "image/jpeg" }
+    if lower.ends_with(".gif") { return "image/gif" }
+    if lower.ends_with(".webp") { return "image/webp" }
+    if lower.ends_with(".bmp") { return "image/bmp" }
+    "application/octet-stream"
+}
+
+priv fn b64_encode(data: [u8]) -> str {
+    let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let out = ""
+    let i: u64 = 0u64
+    let n = data.len()
+    while i < n {
+        let b0: u64 = data[i].to_u64()
+        let b1: u64 = if i + 1u64 < n { data[i + 1u64].to_u64() } else { 0u64 }
+        let b2: u64 = if i + 2u64 < n { data[i + 2u64].to_u64() } else { 0u64 }
+        let tri: u64 = (b0 << 16u64) | (b1 << 8u64) | b2
+        let c0 = table.byte(((tri >> 18u64) & 63u64))
+        let c1 = table.byte(((tri >> 12u64) & 63u64))
+        let c2 = if i + 1u64 < n { table.byte(((tri >> 6u64) & 63u64)) } else { 61u8 }
+        let c3 = if i + 2u64 < n { table.byte((tri & 63u64)) } else { 61u8 }
+        out.push_byte(c0); out.push_byte(c1); out.push_byte(c2); out.push_byte(c3)
+        i += 3u64
+    }
+    out
+}
+
+priv fn tool_read_image(arguments: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let args = std.json.decode<ReadImageArgs>(arguments) ?? ReadImageArgs { path: "" }
+    if args.path.len() == 0u64 { return "error: missing path argument" }
+    let path = match normalize_rel_path(args.path.clone()) { .Some(p) => p, .None => return "error: path must be inside the workspace (workspace-relative only, no traversal/absolute paths)" }
+    if !path_within_workspace(path.clone()) { return "error: path escapes workspace: ${path}" }
+    if path_has_symlink_component(path.clone()) { return "error: refusing symlink path: ${path}" }
+    let data = std.sys.Fs.read(path.clone()) catch {
+        std.sys.IoError { path, .. } => return "error: cannot read $path"
+    }
+    if data.len() == 0u64 { return "error: image file is empty: ${path}" }
+    // guard size (4MB)
+    if data.len() > 4u64 * 1024u64 * 1024u64 { return "error: image too large (>4MB): ${path}" }
+    let mime = mime_for_path(path.clone())
+    let b64 = b64_encode(data)
+    "image: ${path}\nmime: ${mime}\ndata_url: data:${mime};base64,${b64}"
 }

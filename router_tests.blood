@@ -60,7 +60,7 @@ test "stream_complete assembles text and streamed tool calls" {
         let sse = "data: {\"model\":\"m/x\",\"choices\":[{\"delta\":{\"content\":\"hola \"}}]}\n\ndata: {\"model\":\"m/x\",\"choices\":[{\"delta\":{\"content\":\"mundo\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"a\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n"
         http.ClientStubCtrl.on_post("/v1/chat/completions", 200, sse)
         let cfg = test_config()?
-        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some("x"), tool_calls: .None, tool_call_id: .None }]
+        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: text_content("x"), tool_calls: .None, tool_call_id: .None }]
         let out = stream_complete(cfg, "k", "auto", msgs, .Some(tool_specs()), .None, { _t => () })?
         assert out.content == "hola mundo"
         assert out.tool_calls.len() == 1
@@ -78,7 +78,7 @@ test "stream_complete captures usage from the trailing usage chunk" {
         let sse = "data: {\"model\":\"m/x\",\"choices\":[{\"delta\":{\"content\":\"hola\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\ndata: [DONE]\n\n"
         http.ClientStubCtrl.on_post("/v1/chat/completions", 200, sse)
         let cfg = test_config()?
-        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some("x"), tool_calls: .None, tool_call_id: .None }]
+        let msgs: Vec<ChatMessage> = [ChatMessage { role: "user", content: text_content("x"), tool_calls: .None, tool_call_id: .None }]
         let out = stream_complete(cfg, "k", "auto", msgs, .Some(tool_specs()), .None, { _t => () })?
         assert out.content == "hola"
         match out.usage {

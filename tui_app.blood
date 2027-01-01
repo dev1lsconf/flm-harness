@@ -22,6 +22,7 @@ pub enum JobKind {
     ListModels
     ToolDecision
     Cancel
+    ReadClipboard
 }
 
 pub struct ModelRow {
@@ -61,6 +62,7 @@ pub enum TuiMsg {
     FilePreview { path: str, content: str, diff: str, added: u64, removed: u64, new_file: bool }
     ModelsLoaded { rows: Vec<ModelRow> }
     ModelsError { detail: str }
+    Clipboard { text: str }
 }
 
 pub struct StyledSpan {
@@ -336,6 +338,17 @@ pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
         .ModelsError { detail } => {
             s.models_loaded = true
             s.models_error = detail
+            tui.Action.Redraw
+        }
+        .Clipboard { text } => {
+            if text.len() > 0u64 {
+                let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+                s.input.insert(clean)
+                s.slash_idx = 0u64
+                set_toast(mut s, "pegado")
+            } else {
+                set_toast(mut s, "portapapeles vacío")
+            }
             tui.Action.Redraw
         }
     }
@@ -713,6 +726,37 @@ pub fn last_code_block(s: TuiState) -> Option<str> {
     .None
 }
 
+priv fn read_clipboard_text() -> str needs { std.sys.Process } {
+    // Try common clipboard commands (Wayland, X11, macOS).
+    let attempts: Vec<str> = []
+    attempts.push("wl-paste --no-newline 2>/dev/null")
+    attempts.push("xclip -selection clipboard -o 2>/dev/null")
+    attempts.push("xsel --clipboard --output 2>/dev/null")
+    attempts.push("pbpaste 2>/dev/null")
+    let i: u64 = 0u64
+    while i < attempts.len() {
+        let cmdline = attempts[i].clone()
+        let cmd = std.sys.command("sh")
+        cmd.args.push("-c")
+        cmd.args.push(cmdline)
+        let got: Result<std.sys.Output, str> = try { .Ok(std.sys.Process.run(cmd)?) } catch {
+            std.sys.Nonzero { output } => .Ok(output)
+            std.sys.IoError { .. } => .Err("no")
+        }
+        match got {
+            .Ok(output) => {
+                let out = output.stdout.trim().clone()
+                // also accept non-trimmed if it has content (preserve internal newlines)
+                let raw = output.stdout.clone()
+                if raw.len() > 0u64 { return raw }
+            }
+            .Err(_) => {}
+        }
+        i += 1u64
+    }
+    ""
+}
+
 priv fn flush_clipboard(mut s: TuiState) needs { std.sys.Stdio } {
     let req = s.clip_request.clone()
     match req {
@@ -826,6 +870,13 @@ priv fn handle_chat_keys(mut s: TuiState, ev: terminal.Event, job_sink: std.sync
                     } else if code == terminal.KEY_END {
                         s.scroll = 0u64
                         tui.Action.Redraw
+                    } else if (code == 118u32 || code == 86u32) && (mods & terminal.MOD_CTRL) != 0u8 {
+                        let job = Job { kind: JobKind.ReadClipboard, model: "", prompt: "", policy: s.policy, mode: s.mode, decision: 0u8 }
+                        match job_sink.send(move job) {
+                            .Ok(()) => { set_toast(mut s, "pegando portapapeles…") }
+                            .Err(_) => { set_toast(mut s, "no se pudo leer portapapeles") }
+                        }
+                        tui.Action.Redraw
                     } else {
                         tui.Action.None
                     }
@@ -855,7 +906,32 @@ priv fn chord_any(ev: terminal.Event, code: u32) -> bool {
     tui.matches_chord(tui.chord(code, 0), ev) || tui.matches_chord(tui.chord(code, terminal.MOD_SHIFT), ev)
 }
 
-pub fn handle_event(mut s: TuiState, ev: terminal.Event, job_sink: std.sync.Sink<Job>) -> tui.Action {
+pub fn handle_event(mut s: TuiState, ev: terminal.Event, raw: [u8], job_sink: std.sync.Sink<Job>) -> tui.Action {
+    match ev {
+        terminal.Event.Paste { span } => {
+            if s.screen == Screen.Chat && !s.approval_active {
+                let off: u64 = span.off.to_u64()
+                let len: u64 = span.len.to_u64()
+                if len > 0u64 && off + len <= raw.len() {
+                    let text = std.text.from_utf8_lossy(raw[off..off + len])
+                    if text.len() > 0u64 {
+                        let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+                        s.input.insert(clean)
+                        s.slash_idx = 0u64
+                        return tui.Action.Redraw
+                    }
+                }
+                // fallback: try system clipboard
+                let job = Job { kind: JobKind.ReadClipboard, model: "", prompt: "", policy: s.policy, mode: s.mode, decision: 0u8 }
+                match job_sink.send(move job) {
+                    .Ok(()) => { set_toast(mut s, "pegando portapapeles…") }
+                    .Err(_) => { set_toast(mut s, "no se pudo leer portapapeles") }
+                }
+                return tui.Action.Redraw
+            }
+        }
+        _ => {}
+    }
     if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
         return tui.Action.Quit
     }
@@ -968,6 +1044,43 @@ priv fn format_tool_call(name: str, arguments: str) -> str {
     if name == "run_command" {
         let a = std.json.decode<ShellArgs>(arguments) ?? ShellArgs { command: "" }
         if a.command.len() > 0 { return "Bash($ ${a.command})" }
+    }
+    if name == "web_fetch" {
+        let a = std.json.decode<WebFetchArgs>(arguments) ?? WebFetchArgs { url: "" }
+        if a.url.len() > 0 { return "Fetch(${a.url})" }
+    }
+    if name == "web_search" {
+        let a = std.json.decode<WebSearchArgs>(arguments) ?? WebSearchArgs { query: "" }
+        if a.query.len() > 0 { return "Search(${a.query})" }
+    }
+    if name == "edit_file" {
+        let a = std.json.decode<EditArgs>(arguments) ?? EditArgs { path: "", old_string: "", new_string: "" }
+        if a.path.len() > 0 { return "Edit(${a.path})" }
+    }
+    if name == "search_files" {
+        let a = std.json.decode<SearchArgs>(arguments) ?? SearchArgs { pattern: "", path: .None, glob: .None }
+        if a.pattern.len() > 0 { return "Grep(${a.pattern})" }
+    }
+    if name == "git_status" || name == "git_diff" || name == "git_log" {
+        return name.clone()
+    }
+    if name == "http_request" {
+        let a = std.json.decode<HttpArgs>(arguments) ?? HttpArgs { url: "", method: .None, body: .None }
+        if a.url.len() > 0 { return "HTTP(${a.url})" }
+    }
+    if name == "apply_patch" {
+        return "Patch"
+    }
+    if name == "blood_check" || name == "blood_test" || name == "blood_build" {
+        return name.clone()
+    }
+    if name == "todo" {
+        let a = std.json.decode<TodoArgs>(arguments) ?? TodoArgs { action: "list", text: .None, id: .None }
+        return "Todo(${a.action})"
+    }
+    if name == "read_image" {
+        let a = std.json.decode<ReadImageArgs>(arguments) ?? ReadImageArgs { path: "" }
+        if a.path.len() > 0 { return "Image(${a.path})" }
     }
     "${name}(${preview(arguments)})"
 }
@@ -1512,6 +1625,19 @@ priv fn spans_body(spans: [StyledSpan]) -> str {
     body
 }
 
+priv fn floor_char_boundary(s: str, i: u64) -> u64 {
+    let n = s.len()
+    let j = if i > n { n } else { i }
+    if j >= n { return n }
+    while j > 0u64 && (s.byte(j) & 192u8) == 128u8 { j = j - 1u64 }
+    j
+}
+priv fn ceil_char_boundary(s: str, i: u64) -> u64 {
+    let n = s.len()
+    let j = if i >= n { n } else { i }
+    while j < n && (s.byte(j) & 192u8) == 128u8 { j = j + 1u64 }
+    j
+}
 priv fn wrap_spans(spans: Vec<StyledSpan>, width: u64) -> Vec<Vec<StyledSpan>> {
     let out: Vec<Vec<StyledSpan>> = []
     let w: u64 = if width < 2u64 { 2u64 } else { width }
@@ -1532,7 +1658,10 @@ priv fn wrap_spans(spans: Vec<StyledSpan>, width: u64) -> Vec<Vec<StyledSpan>> {
     let cur: u64 = 0u64
     while cur < lim {
         let br = ui.tokens.wrap_break(plain, cur, lim, w)
-        let seg_end: u64 = if br.end > cur { br.end } else { lim }
+        let seg_end0: u64 = if br.end > cur { br.end } else { lim }
+        let seg_end1: u64 = floor_char_boundary(plain.clone(), seg_end0)
+        let seg_end2: u64 = if seg_end1 <= cur { ceil_char_boundary(plain.clone(), cur + 1u64) } else { seg_end1 }
+        let seg_end: u64 = if seg_end2 > lim { lim } else { seg_end2 }
         let seg: Vec<StyledSpan> = []
         for k in 0..spans.len() {
             let a: u64 = starts[k]
@@ -1544,11 +1673,10 @@ priv fn wrap_spans(spans: Vec<StyledSpan>, width: u64) -> Vec<Vec<StyledSpan>> {
             }
         }
         out.push(seg)
-        if br.next <= cur {
-            cur = lim
-        } else {
-            cur = br.next
-        }
+        let next0: u64 = if br.next > cur { br.next } else { seg_end }
+        let next1: u64 = floor_char_boundary(plain.clone(), next0)
+        let next2: u64 = if next1 <= cur { seg_end } else { next1 }
+        if next2 <= cur { cur = lim } else { cur = next2 }
     }
     out
 }
@@ -2170,6 +2298,26 @@ priv fn tool_icon(tool: str) -> str {
         "▤"
     } else if tool == "run_command" {
         "❯"
+    } else if tool == "web_fetch" {
+        "⇣"
+    } else if tool == "web_search" {
+        "⌕"
+    } else if tool == "edit_file" {
+        "✎"
+    } else if tool == "search_files" {
+        "⌕"
+    } else if tool == "git_status" || tool == "git_diff" || tool == "git_log" {
+        "⎇"
+    } else if tool == "http_request" {
+        "⇡"
+    } else if tool == "apply_patch" {
+        "▦"
+    } else if tool == "blood_check" || tool == "blood_test" || tool == "blood_build" {
+        "⚙"
+    } else if tool == "todo" {
+        "☐"
+    } else if tool == "read_image" {
+        "🖼"
     } else {
         "●"
     }
@@ -2504,16 +2652,17 @@ priv fn build_display_inner(s: TuiState, cols: u64, actual_cols: u64) -> Vec<Dis
                 }
             }
             let bw: u64 = if maxw > cap { cap } else { maxw }
-            let bg_total: u64 = if bw + 2u64 > line_w + 2u64 { line_w + 2u64 } else { bw + 2u64 }
+            let bg_total: u64 = if bw + 4u64 > line_w + 2u64 { line_w + 2u64 } else { bw + 4u64 }
             let empty_spans: Vec<StyledSpan> = []
             lines.push(DisplayLine { prefix: "", body: "", kind: "you_pad", spans: empty_spans, bg_w: bg_total })
             let i: u64 = 0u64
             for wstr in wrapped {
                 let p = if i == 0u64 { "▌ " } else { "  " }
+                let pad: str = "  "
                 let spans: Vec<StyledSpan> = if wstr.len() > 0u64 {
-                    [StyledSpan { text: wstr.clone(), kind: "you" }]
+                    [StyledSpan { text: "${wstr}${pad}", kind: "you" }]
                 } else {
-                    []
+                    [StyledSpan { text: pad.clone(), kind: "you_pad" }]
                 }
                 lines.push(DisplayLine { prefix: p, body: wstr.clone(), kind: "you", spans, bg_w: bg_total })
                 i += 1u64
@@ -3464,11 +3613,11 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     let mode: AgentMode = job.mode
     let sys_prompt = mode_system_prompt(mode)
     if history.len() > 0u64 {
-        history[0].content = .Some(sys_prompt)
+        history[0].content = text_content(sys_prompt)
     } else {
-        history.push(ChatMessage { role: "system", content: .Some(sys_prompt), tool_calls: .None, tool_call_id: .None })
+        history.push(ChatMessage { role: "system", content: text_content(sys_prompt), tool_calls: .None, tool_call_id: .None })
     }
-    history.push(ChatMessage { role: "user", content: .Some(job.prompt.clone()), tool_calls: .None, tool_call_id: .None })
+    history.push(ChatMessage { role: "user", content: text_content(job.prompt.clone()), tool_calls: .None, tool_call_id: .None })
     let policy = job.policy
     let auto_approve: bool = false
     let max_steps: u64 = 24u64
@@ -3516,13 +3665,13 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                 }
                 let calls = out.tool_calls
                 if calls.len() == 0 {
-                    history.push(ChatMessage { role: "assistant", content: .Some(out.content.clone()), tool_calls: .None, tool_call_id: .None })
+                    history.push(ChatMessage { role: "assistant", content: text_content(out.content.clone()), tool_calls: .None, tool_call_id: .None })
                     let elapsed_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
                     let tokens: Option<u64> = if any_tokens { .Some(total_tokens) } else { .None }
                     emit(sink, waker, TuiMsg.TurnDone { routed_via: out.routed_via, served_model: out.served_model, elapsed_ms, tokens })
                     done = true
                 } else {
-                    let assistant_content: Option<str> = if out.content.len() > 0 { .Some(out.content.clone()) } else { .None }
+                    let assistant_content: str = if out.content.len() > 0 { text_content(out.content.clone()) } else { none_content() }
                     history.push(ChatMessage { role: "assistant", content: assistant_content, tool_calls: .Some(calls.clone()), tool_call_id: .None })
                     for call in move calls {
                         emit(sink, waker, TuiMsg.ToolStarted { name: call.function.name.clone(), arguments: call.function.arguments.clone() })
@@ -3601,7 +3750,19 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                         }
                         let tool_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), tool_started_ns) / 1_000_000u64
                         emit(sink, waker, TuiMsg.ToolFinished { detail: res.clone(), elapsed_ms: tool_ms, diff: out_diff.clone() })
-                        history.push(ChatMessage { role: "tool", content: .Some(res), tool_calls: .None, tool_call_id: .Some(call.id.clone()) })
+                        let tool_content = if call.function.name == "read_image" && res.starts_with("image:") {
+                            if !supports_vision(model.clone()) {
+                                text_content("error: model '${model}' may not support vision/image input; use a vision-capable model")
+                            } else {
+                                let marker = "data_url: "
+                                let idx = index_of_str(res.clone(), marker)
+                                let url = match idx { .Some(i) => res[i + marker.len()..].trim().clone(), .None => "" }
+                                if url.len() > 0 { image_text_content("image attached", url) } else { text_content(res) }
+                            }
+                        } else {
+                            text_content(res)
+                        }
+                        history.push(ChatMessage { role: "tool", content: tool_content, tool_calls: .None, tool_call_id: .Some(call.id.clone()) })
                     }
                 }
                 }
@@ -3647,7 +3808,7 @@ priv fn ticker_loop(sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) needs { 
 
 priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, cfg: Config, key: str) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
     let history: Vec<ChatMessage> = [
-        ChatMessage { role: "system", content: .Some(mode_system_prompt(AgentMode.Build)), tool_calls: .None, tool_call_id: .None }
+        ChatMessage { role: "system", content: text_content(mode_system_prompt(AgentMode.Build)), tool_calls: .None, tool_call_id: .None }
     ]
     let running = true
     while running {
@@ -3662,6 +3823,13 @@ priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>,
                     run_job(cfg, key, job, mut history, jobs, rx_sink, waker)
                 } else if kind == JobKind.ListModels {
                     list_models(cfg, key, rx_sink, waker)
+                } else if kind == JobKind.ReadClipboard {
+                    let text = read_clipboard_text()
+                    let out = TuiMsg.Clipboard { text }
+                    match rx_sink.send(move out) {
+                        .Ok(()) => { let _ = waker.wake() }
+                        .Err(_) => { running = false }
+                    }
                 }
             }
         }
@@ -3713,8 +3881,8 @@ pub fn run_tui(initial_mode: Option<AgentMode>) -> u8 needs { std.sys.Env, std.s
             inbox,
             { mut s, mut v => draw(mut s, mut v) },
             { mut s, move msg => update(mut s, move msg) },
-            { mut s, ev, _ => {
-                let action = handle_event(mut s, ev, job_sink)
+            { mut s, ev, raw => {
+                let action = handle_event(mut s, ev, raw, job_sink)
                 flush_clipboard(mut s)
                 action
             } },

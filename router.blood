@@ -77,12 +77,64 @@ pub struct ToolSpec {
 @derive(std.Json, Eq, Show)
 pub struct ChatMessage {
     role: str
-    @std.Json(omit_empty: true)
-    content: Option<str> = .None
+    // Raw JSON value: a JSON string ("...") or an array of content parts for multimodal.
+    // "null" means omitted/none.
+    @std.Json(raw)
+    content: str = "null"
     @std.Json(omit_empty: true)
     tool_calls: Option<Vec<ToolCall>> = .None
     @std.Json(omit_empty: true)
     tool_call_id: Option<str> = .None
+}
+
+priv fn floor_char_boundary_local(s: str, i: u64) -> u64 {
+    let n = s.len()
+    let j = if i > n { n } else { i }
+    if j >= n { return n }
+    while j > 0u64 && (s.byte(j) & 192u8) == 128u8 { j = j - 1u64 }
+    j
+}
+priv fn ceil_char_boundary_local(s: str, i: u64) -> u64 {
+    let n = s.len()
+    let j = if i >= n { n } else { i }
+    while j < n && (s.byte(j) & 192u8) == 128u8 { j = j + 1u64 }
+    j
+}
+priv fn json_quote(s: str) -> str {
+    let out = "\""
+    let i: u64 = 0u64
+    let n = s.len()
+    while i < n {
+        let c = s.byte(i)
+        if c == 34u8 { out.push("\\\""); i += 1u64 }
+        else if c == 92u8 { out.push("\\\\"); i += 1u64 }
+        else if c == 10u8 { out.push("\\n"); i += 1u64 }
+        else if c == 13u8 { out.push("\\r"); i += 1u64 }
+        else if c == 9u8 { out.push("\\t"); i += 1u64 }
+        else if c < 32u8 { out.push(" "); i += 1u64 }
+        else {
+            let j0 = i + 1u64
+            let j = ceil_char_boundary_local(s.clone(), j0)
+            let end = if j <= i { j0 } else { j }
+            let end2 = if end > n { n } else { end }
+            out.push(s[i..end2].clone())
+            i = end2
+        }
+    }
+    out.push("\"")
+    out
+}
+
+pub fn text_content(s: str) -> str { json_quote(s) }
+pub fn none_content() -> str { "null" }
+
+pub fn image_text_content(text: str, data_url: str) -> str {
+    let out = "[{\"type\":\"text\",\"text\":"
+    out.push(json_quote(text))
+    out.push("},{\"type\":\"image_url\",\"image_url\":{\"url\":")
+    out.push(json_quote(data_url))
+    out.push("}}]")
+    out
 }
 
 @derive(std.Json)
@@ -314,13 +366,13 @@ pub fn stream_complete_cancel(cfg: Config, key: str, move model: str, move messa
 }
 
 pub fn chat_stream(cfg: Config, key: str, move model: str, move prompt: str, on_text: str -> ()) -> ChatOutcome needs { http.Client } fails { FlmError } {
-    let messages: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some(prompt), tool_calls: .None, tool_call_id: .None }]
+    let messages: Vec<ChatMessage> = [ChatMessage { role: "user", content: text_content(prompt), tool_calls: .None, tool_call_id: .None }]
     let out = stream_complete(cfg, key, model, messages, .None, .None, on_text)?
     ChatOutcome { content: out.content, served_model: out.served_model, routed_via: out.routed_via, request_id: out.request_id }
 }
 
 pub fn chat_once(cfg: Config, key: str, move model: str, move prompt: str) -> ChatOutcome needs { http.Client } fails { FlmError } {
-    let messages: Vec<ChatMessage> = [ChatMessage { role: "user", content: .Some(prompt), tool_calls: .None, tool_call_id: .None }]
+    let messages: Vec<ChatMessage> = [ChatMessage { role: "user", content: text_content(prompt), tool_calls: .None, tool_call_id: .None }]
     let out = complete(cfg, key, model, messages, .None, .None)?
     ChatOutcome { content: out.content, served_model: out.served_model, routed_via: out.routed_via, request_id: out.request_id }
 }

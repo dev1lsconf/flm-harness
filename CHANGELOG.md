@@ -6,6 +6,30 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ## [Unreleased]
 
+### Security
+
+- **Documentación de seguridad** (`SECURITY.md`): guía completa con:
+  - Modelo de seguridad por modos (plan/build/auto/yolo)
+  - Tabla de permisos por modo con aprobación diferencial
+  - Guardrails de tool policy y path security
+  - Consideraciones de ejecución de comandos
+  - Proceso de reporte de vulnerabilidades
+  - Principios de defensa en profundidad
+
+- **Evaluations system** (`evals/README.md`): directorio con:
+  - Guía de calidad y gates de CI/CD
+  - Benchmarks de rendimiento objetivos
+  - Coverage targets (80% mínimo)
+  - Plantillas para nuevas evaluaciones
+
+### Fixed
+
+- **Tests de TUI**: corregir firma de `handle_event` para aceptar parámetro `raw: [u8]` adicional;
+  actualizar todas las llamadas en los tests para pasar array vacío `[]` como argumento.
+
+- **Compilación**: agregar `JobKind.ReadClipboard` al enum para soportar lectura de portapapeles
+  con Ctrl+V/Ctrl+Shift+V (feature parcialmente implementado pero con tests rotos).
+
 ### Added
 
 - **Modos de operación** (`mode.blood`, `config.blood`, `main.blood`, `agent.blood`, `tui_app.blood`):
