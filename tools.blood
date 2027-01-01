@@ -403,6 +403,69 @@ priv fn url_encode(s: str) -> str {
     out
 }
 
+priv fn hex_nibble(c: u8) -> u64 {
+    if c >= 48u8 && c <= 57u8 { (c - 48u8).to_u64() }
+    else if c >= 97u8 && c <= 102u8 { (c - 87u8).to_u64() }
+    else if c >= 65u8 && c <= 70u8 { (c - 55u8).to_u64() }
+    else { 0u64 }
+}
+
+priv fn percent_decode_url(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    let n = s.len()
+    let seg = 0u64
+    let i = 0u64
+    while i < n {
+        let c = s.byte(i)
+        if c == 37u8 && i + 2u64 < n {
+            if i > seg { out.push(s[seg..i].clone()) }
+            let b = ((hex_nibble(s.byte(i + 1u64)) * 16u64) + hex_nibble(s.byte(i + 2u64))).to_u8()
+            if b >= 32u8 && b < 127u8 {
+                out.push_byte(b)
+            } else {
+                let hi = (b.to_u64() >> 4u64) & 15u64
+                let lo = b.to_u64() & 15u64
+                out.push("%")
+                out.push(hex[hi..hi + 1u64].clone())
+                out.push(hex[lo..lo + 1u64].clone())
+            }
+            i += 3u64
+            seg = i
+        } else {
+            i += 1u64
+        }
+    }
+    if seg < n { out.push(s[seg..n].clone()) }
+    out
+}
+
+priv fn normalize_search_href(href0: str) -> str {
+    let h = href0.trim()
+    match index_of_str(h, "uddg=") {
+        .Some(p) => {
+            let start = p + 5u64
+            let end = h.len()
+            let k = start
+            while k < h.len() {
+                if h.byte(k) == 38u8 { end = k; break }
+                k += 1u64
+            }
+            let decoded = percent_decode_url(h[start..end].clone())
+            if decoded.starts_with("http://") || decoded.starts_with("https://") {
+                decoded
+            } else {
+                h.clone()
+            }
+        }
+        .None => {
+            if h.starts_with("//") { "https:${h}" }
+            else if h.starts_with("/") { "https://duckduckgo.com${h}" }
+            else { h.clone() }
+        }
+    }
+}
+
 priv fn ascii_lower(s: str) -> str { std.text.ascii_lower_str(s) }
 
 priv fn url_host(url: str) -> str {
@@ -653,6 +716,7 @@ priv fn curl_fetch_no_redirects(url: str) -> Result<(u64, str, str), str> needs 
             // no getent: continue with literal/private checks already done
         }
     }
+    cmd.args.push("--")
     cmd.args.push(url.clone())
     let got = run_with_timeout(cmd, 25u64)
     match got {
@@ -781,7 +845,8 @@ priv fn tool_web_search(arguments: str) -> str needs { http.Client, std.sys.Proc
                             while j < chunk.len() { if chunk.byte(j) == 62u8 { tp = j; found = true }; j += 1u64 }
                             if found { strip_tags(chunk[tp + 1u64..].clone()) } else { strip_tags(chunk) }
                         }
-                        let href = match href_m { .Some(hp) => hp.0, .None => "" }
+                        let href_raw = match href_m { .Some(hp) => hp.0, .None => "" }
+                        let href = normalize_search_href(href_raw)
                         let sn = between(body, "class=\"result__snippet\"", "</a>", if next > 30u64 { next - 30u64 } else { 0u64 })
                         let snippet = match sn {
                             .Some(sp) => {

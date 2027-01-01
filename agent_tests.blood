@@ -169,6 +169,17 @@ test "guardrail web tools validate args" {
 }
 
 
+test "web search href unwraps duckduckgo uddg redirects" {
+    let direct = normalize_search_href("//duckduckgo.com/l/?uddg=https%3A%2F%2Fblood-lang.org%2F&rut=abc")
+    assert direct == "https://blood-lang.org/"
+    let encoded = normalize_search_href("https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fp%3Fq%3Da%26b%3Dc")
+    assert encoded == "https://example.com/p?q=a&b=c"
+    let plain = normalize_search_href("https://example.com/x")
+    assert plain == "https://example.com/x"
+    let proto = normalize_search_href("//example.com/y")
+    assert proto == "https://example.com/y"
+}
+
 test "guardrail web blocks private/local hosts" {
     provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
         let deny: ToolPolicy = ToolPolicy { write: false, shell: false }
