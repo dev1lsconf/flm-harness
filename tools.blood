@@ -316,7 +316,6 @@ priv fn run_with_timeout(cmd: std.sys.Command, timeout_secs: u64) -> Result<std.
     let wrapped = std.sys.command("timeout")
     wrapped.args.push("--signal=KILL")
     wrapped.args.push("${timeout_secs}s")
-    wrapped.args.push("--")
     wrapped.args.push(cmd.program.clone())
     for a in cmd.args.clone() { wrapped.args.push(a.clone()) }
     let got: Result<std.sys.Output, str> = try { .Ok(std.sys.Process.run(wrapped)?) } catch {
@@ -344,7 +343,6 @@ priv fn tool_run_command(arguments: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command("timeout")
     cmd.args.push("--signal=KILL")
     cmd.args.push("30s")
-    cmd.args.push("--")
     cmd.args.push("sh")
     cmd.args.push("-c")
     cmd.args.push(command.clone())
@@ -504,14 +502,6 @@ priv fn resolve_public_ip(host: str) -> Result<str, str> needs { std.sys.Process
     }
 }
 
-priv fn host_resolves_private(host: str) -> bool needs { std.sys.Process } {
-    let r = resolve_public_ip(host)
-    match r {
-        .Err(msg) => { if msg == "__NO_GETENT__" { false } else { true } }
-        .Ok(_) => false
-    }
-}
-
 priv fn safe_http_url(url: str) -> Result<(), str> needs { std.sys.Process } {
     let u = url.trim()
     if !(u.starts_with("http://") || u.starts_with("https://")) {
@@ -521,8 +511,13 @@ priv fn safe_http_url(url: str) -> Result<(), str> needs { std.sys.Process } {
     if is_private_ip_literal(host) {
         return .Err("error: blocked private/local host: ${host}")
     }
-    if host_resolves_private(host) {
-        return .Err("error: blocked host resolving to private/local IP: ${host}")
+    match resolve_public_ip(host) {
+        .Ok(_) => {}
+        .Err(msg) => {
+            if msg != "__NO_GETENT__" {
+                return .Err(msg)
+            }
+        }
     }
     .Ok(())
 }
@@ -658,7 +653,6 @@ priv fn curl_fetch_no_redirects(url: str) -> Result<(u64, str, str), str> needs 
             // no getent: continue with literal/private checks already done
         }
     }
-    cmd.args.push("--")
     cmd.args.push(url.clone())
     let got = run_with_timeout(cmd, 25u64)
     match got {
