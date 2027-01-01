@@ -8,7 +8,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      BLOOD_VERSION: v0.0.28
+      BLOOD_VERSION: "0.0.28"
     steps:
       - uses: actions/checkout@v4
 
@@ -16,23 +16,16 @@ jobs:
         id: cache-blood
         uses: actions/cache@v4
         with:
-          path: ~/.blood/toolchains/${{ env.BLOOD_VERSION }}
+          path: ~/.blood
           key: blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}
 
       - name: Install Blood
         if: steps.cache-blood.outputs.cache-hit != 'true'
         run: |
-          set -euxo pipefail
-          mkdir -p "$HOME/.blood/toolchains"
-          curl -fsSL "https://github.com/blood-hq/blood/releases/download/${BLOOD_VERSION}/blood-linux-x86_64.tar.gz" -o /tmp/blood.tar.gz
-          mkdir -p "/tmp/blood-${BLOOD_VERSION}"
-          tar -xzf /tmp/blood.tar.gz -C "/tmp/blood-${BLOOD_VERSION}"
-          rm -rf "$HOME/.blood/toolchains/${BLOOD_VERSION}"
-          mv "/tmp/blood-${BLOOD_VERSION}" "$HOME/.blood/toolchains/${BLOOD_VERSION}"
-          chmod +x "$HOME/.blood/toolchains/${BLOOD_VERSION}/blood"
+          curl -fsSL https://blood-lang.dev/install.sh | bash -s -- --version "${BLOOD_VERSION}"
 
       - name: Add Blood to PATH
-        run: echo "$HOME/.blood/toolchains/${BLOOD_VERSION}" >> "$GITHUB_PATH"
+        run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Check
         run: blood check
