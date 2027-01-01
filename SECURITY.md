@@ -23,63 +23,64 @@ FLM implements a defense-in-depth security model for terminal-based agent intera
 ### Guardrails
 
 #### Tool Policy Enforcement
-- `ToolPolicy.write`: Controls write_file, edit_file, http_request
-- `ToolPolicy.shell`: Controls run_command
-- Policy derived from `AgentMode` and UI toggles (`/write`, `/shell`)
+- `ToolPolicy.write`: controla herramientas que modifican estado local (por ejemplo `write_file`, `edit_file`, `apply_patch`, `blood_build`, `todo`).
+- `ToolPolicy.shell`: controla `run_command`.
+- La policy se deriva de `AgentMode` y de los toggles de UI (`/write`, `/shell`), con aprobación según el modo.
+- Otras herramientas de solo lectura/red (`read_file`, `list_dir`, `search_files`, git read-only, `web_fetch`, `web_search`, `http_request` GET/HEAD, etc.) se exponen según el modo/tool specs; no deben asumirse como write-gated salvo el código.
 
 #### Path Security
-- File operations are sandboxed to the current working directory
-- No direct access to `/etc/passwd`, `/etc/shadow`, or system binaries
-- Path validation performed by std.sys.Fs operations
+- Las herramientas de archivos validan rutas de workspace (relativas, sin traversal/absolutas) y rechazan componentes symlink en las rutas comprobadas.
+- Esto reduce escapes del workspace, pero no equivale a un sandbox completo del sistema.
 
 #### Command Execution
-- Shell commands run via `sh -c` (not direct exec)
-- All commands logged with exit status
-- No command chaining allowed without explicit user request
+- `run_command` ejecuta comandos vía `sh -c` y devuelve salida/estado.
+- Los comandos aprobados/autorizados pueden modificar el sistema según permisos del usuario; no hay aislamiento de sandbox.
 
 #### Configuration Security
-- API keys loaded from environment or `~/.config/flm-harness/api-key`
-- File permissions: 0600 for api-key file
-- No hardcoded credentials
-- TLS by default for external routers
-
-### Security Evaluations
-
-Run the guardrail tests:
-
-```bash
-blood run eval/guardrails.blood
-```
+- La API key se carga desde la variable configurada (`envVar`) o desde `~/.config/flm-harness/api-key`.
+- Recomendado: permisos `0600` para el archivo de key.
+- TLS por defecto para routers remotos; `allow_http` se usa para compatibilidad local HTTP.
 
 ### Reporting Security Issues
 
-If you discover a security vulnerability, please report it responsibly:
+Si encontrás una vulnerabilidad, reportala de forma responsable:
 
-1. **DO NOT** open a public GitHub issue
-2. Email security@example.com with details
-3. Include steps to reproduce
-4. Allow 90 days for disclosure after fix
+1. **No** abras un issue público con detalles explotables.
+2. Contactá a los mantenedores por un canal privado del repositorio/proyecto.
+3. Incluí pasos para reproducir e impacto.
+4. Da tiempo razonable para aplicar un fix antes de divulgar detalles.
 
-### Known Security Considerations
+### Consideraciones de seguridad conocidas
 
-1. **Clipboard Access**: Experimental feature; requires Wayland/X11 clipboard tools
-2. **Router TLS**: Unaudited TLS by default; ensure proper CA for production
-3. **Local HTTP**: `allow_http: true` enables local OpenAI-compatible routers only
+1. **Portapapeles**: el pegado usa el evento de paste de la terminal; como fallback se invocan
+   comandos del sistema (`wl-paste`, `xclip`, `xsel`, `pbpaste`), que deben estar instalados.
+2. **TLS del router**: el wiring usa `tls.Unaudited` + `http.tls.Live` (TLS de Blood); si el router
+   usa una CA interna, el bundle de confianza del sistema debe incluirla.
+3. **HTTP sin TLS**: `with_allow_http(true)` habilita URLs `http://`, pensado para routers
+   locales/self-hosted; el flag no restringe por sí solo a direcciones locales, así que no conviene
+   usar HTTP para endpoints remotos que transporten la API key.
 
-### Compliance
+### Estado de las defensas
 
-FLM follows security best practices for:
-- OWASP Top 10 (for web-accessible features)
-- CWE-78 (OS Command Injection) prevention
-- CWE-22 (Path Traversal) prevention
-- CWE-798 (Hardcoded Credentials) prevention
+- **Path traversal (CWE-22)**: las tools de archivo aplican confinamiento a rutas relativas del
+  workspace y rechazo de symlinks en las rutas comprobadas; no es un sandbox de sistema.
+- **Credenciales (CWE-798)**: no hay credenciales hardcodeadas; la key viene de una variable de
+  entorno o de un archivo local.
+- **Comandos (CWE-78)**: `run_command` es una shell intencional y aprobada por el usuario; el gate
+  de modo/policy y el timeout reducen el riesgo, pero un comando aprobado corre con los permisos
+  del usuario: el harness no "previene" la ejecución de comandos, la media con aprobación.
+- **SSRF**: las tools de fetch validan IPs privadas/locales y los redirects; el riesgo de red del
+  entorno donde corre el binario sigue existiendo.
 
-## Audit Trail
+## Registro de la sesión (transcript)
 
-All agent interactions are recorded in the transcript with:
-- Role (user/assistant/tool/system)
-- Timestamps
-- Tool call details
-- Approval decisions
+La TUI mantiene en memoria el transcript de la sesión con:
 
-This enables post-hoc security analysis and compliance auditing.
+- Rol de cada entrada (usuario, assistant, tool, sistema/error).
+- Texto, diffs y resultado de las tools.
+- Duración de turno/tool y tokens cuando el router los reporta.
+- Resultado de las aprobaciones (ejecutado o denegado), reflejado en el mensaje de la tool.
+
+No es un log de auditoría append-only ni se persiste entre sesiones. El único estado en disco que
+escriben las tools es `.flm/todo.json` y el journal de `apply_patch` (`.flm/patch-journal.txt`)
+usado para backup/rollback de parches.

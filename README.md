@@ -9,7 +9,7 @@
 ## Qué incluye
 
 - **Un binario**: `flm` (TUI) y también `flm chat` / `flm agent` / `flm models` para scripts.
-- **Herramientas locales**: `read_file`, `list_dir`, `write_file`, `run_command`, con aprobación según el modo.
+- **Herramientas locales**: lectura/búsqueda/edición/shell (y web/git/blood según modo), con aprobación según permisos.
 - **Modos**: `plan` (solo lectura), `build` (aprueba escrituras/shell), `auto` (auto-aprueba escrituras), `yolo` (auto-aprueba todo). Cambio con `shift+tab`, `/mode` o `--mode`.
 - **TUI enfocada**: markdown, diff coloreado, panel lateral de archivos, historial, autocompletado de comandos y estado de contexto/modelo.
 - **Router OpenAI-compatible**: streaming SSE, catálogo de modelos y trazabilidad (`X-Routed-Via`, `X-Request-Id`).
@@ -33,7 +33,7 @@ blood build -o flm
 install -Dm755 flm ~/.local/bin/flm
 ```
 
-Binario nativo (~3 MB), sin dependencias de runtime.
+Binario nativo (~3.6 MB), sin dependencias de runtime.
 
 ### Configurar
 

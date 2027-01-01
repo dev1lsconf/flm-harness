@@ -8,15 +8,15 @@ desarrollo, testing, extensión y operación. Para inicio rápido ver [`README.m
 **FLM** (*Fast · Lean · Minimal*) es un harness de agentes escrito íntegramente en Blood que combina:
 
 - un **router HTTP** compatible con OpenAI sobre IPv6 privado/TLS (o HTTP local),
-- un **loop de tools** (`read_file`, `list_dir`, `write_file`, `run_command`) con aprobación de
-  escritura/shell, **modos de operación** (`plan` · `build` · `auto` · `yolo`) y **panel lateral
-  de archivo/diff** con tabs,
+- un **loop de tools** (lectura/búsqueda/edición/ejecución, más web/git/blood según modo) con
+  aprobación de escritura/shell, **modos de operación** (`plan` · `build` · `auto` · `yolo`) y
+  **panel lateral de archivo/diff** con tabs,
 - una **TUI full-screen** minimalista con identidad Blood,
 - un **intro animado** con gota braille, impacto radial + chispas, lockup braille
   halftone/dither, ambiente de lluvia/motas, gloss doble y **convergencia al Home sin modal**
   (el frame final coincide con el primer frame de la TUI).
 
-Se compila a un binario único (`flm`, ~3.0 MB) sin dependencias de runtime.
+Se compila a un binario único (`flm`, ~3.6 MB en este toolchain) sin dependencias de runtime.
 Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 
 ## 2. Arquitectura
@@ -44,14 +44,15 @@ Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 │   fork worker_loop: recv Job → run_job / list_models              │
 │        run_job: stream_complete (SSE) → tool dispatch/approval    │
 │        emite TuiMsg por Channel + WakeChannel                     │
-│   fork ticker_loop: Clock.sleep(80ms) → TuiMsg.Tick               │
+│   fork ticker_loop: Clock.sleep(120ms) → TuiMsg.Tick              │
 │ }                                                                 │
 └───────┬───────────────────────────────┬───────────────────────────┘
         │ http.Client                  │ tools.blood
         ▼                              ▼
- router.blood                  read_file / list_dir / write_file /
- (models, complete,            run_command (ToolPolicy gates)
-  stream_complete SSE)         config.blood (config + api-key)
+ router.blood                  18 tools: read/search/edit/patch,
+ (models, complete,            shell, web, git, blood, todo, image
+  stream_complete SSE)         (ToolPolicy + mode gates)
+                               config.blood (config + api-key)
 ```
 
 ### Responsabilidades por archivo
@@ -69,7 +70,7 @@ Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 | `ascii_logo.blood` | Lockup braille FLM: geometría wordmark, gota halftone/dither, look modes, hash y paleta. |
 | `home_layout.blood` | Layout compartido Home/intro: `home_layout(rows, art_h, big)` (logo centrado, tagline, `MENU` abajo y `top_gap`). |
 | `intro.blood` | Renderer raw del intro (ambiente, decode, gloss doble, onda, flechas, convergencia al Home, look/tema). |
-| `*_tests.blood` | Suite offline (config, router, tools, agent, tui, intro). |
+| `*_tests.blood` | Suite offline: config, router, mode, agent/tools (`agent_tests`), syntax, TUI e intro. |
 
 ## 3. Toolchain y build
 
@@ -162,7 +163,8 @@ Errores de config/key salen por `FlmError` con mensaje legible y exit code 1.
   - headers útiles: `X-Routed-Via`, `X-Request-Id` (se muestran en UI/CLI);
   - los modelos pueden devolver múltiples tool calls; el worker los ejecuta en orden y reinyecta
     resultados como rol `tool`.
-- Límite de pasos del agente: 8 iteraciones por turno; al exceder se emite `TurnError`.
+- Límite de pasos: el worker de la TUI usa 24 iteraciones por turno y emite `TurnError` al
+  alcanzarlo (sugiere continuar); `flm agent` usa 8 por defecto, ajustables con `--max-steps N`.
 
 ### Uso de tokens
 
@@ -281,7 +283,7 @@ Streaming:
 - `pending` se renderiza como markdown en vivo con prefijo `⏺ ` y cursor `▌` que parpadea con
   `(spin % 8) < 6`; el ancho de wrap reserva 1 celda para el cursor (`line_w - 1`).
 - Si no hay texto aún, se muestra `⠋ <verbo>…` (Pensando, Razonando, Trabajando, Componiendo,
-  Planificando, Revisando; cambia cada 24 ticks ≈ 1.9 s) en acento bold.
+  Planificando, Revisando; cambia cada 24 ticks ≈ 2.9 s con tick de 120 ms) en acento bold.
 
 ### Layout y tokens
 
@@ -325,13 +327,14 @@ Streaming:
 
 - El worker (`fork`) no puede tocar servicios no-shareable: por eso `run_command` usa
   `std.sys.command("sh")` + `-c` en vez de `shell_command` (`std.sys.Env` bloqueaba el fork).
-- El ticker (`ticker_loop`) duerme con `std.sys.Clock.sleep(std.time.nanos(80_000_000))` y envía
-  `TuiMsg.Tick`; el reducer solo devuelve `Redraw` si `busy`, si Models está cargando, si hay toast
-  activo o en Home cada 4 ticks (pulso de la gota). Al cerrar la TUI se cierran `jobs` e `inbox`,
+- El ticker (`ticker_loop`) duerme con `std.sys.Clock.sleep(std.time.nanos(120_000_000))` (120 ms)
+  y envía `TuiMsg.Tick`; cada tick incrementa `spin`. Al cerrar la TUI se cierran `jobs` e `inbox`,
   los forks terminan y se liberan sinks/canales.
 - `WakeChannel` + `Waker` despiertan el loop de la TUI para cada mensaje o tick.
-- `update(.Tick)` devuelve `Redraw` si `busy`, si Models está cargando, si hay toast, o en Home
-  cuando `(spin % 4) == 0` (~3 fps) para el pulso del highlight de la gota; en el resto no redibuja.
+- `update(.Tick)` devuelve `Redraw` según el estado: con toast activo redibuja (y lo limpia a los
+  25 ticks); si `busy`, solo cada 2 ticks (`spin % 2 == 0`); si Models está cargando, cada tick; y
+  en Home idle cada 6 ticks (`spin % 6 == 0`, ~1.4 fps) para el pulso de la gota. En el resto no
+  redibuja.
 - Cancelación: `esc` con `busy` envía `JobKind.Cancel`; `run_job` pasa `{ => drain_cancel(jobs) }`
   como probe a `router.stream_complete_cancel`, que chequea antes de cada `read_body` y devuelve
   `CompletionOutcome.cancelled = true` con lo parcial ya streameado; `TurnDone` muestra
@@ -339,18 +342,28 @@ Streaming:
 
 ## 7. Herramientas y seguridad
 
-| Tool | Descripción | Gate |
+El set exacto vive en `tools.blood` (`tool_specs()` + `dispatch_tool()`), y `mode.blood` filtra qué
+tools se exponen en `plan`.
+
+| Tool | Descripción | Gate / nota |
 | --- | --- | --- |
-| `read_file` | Lee archivo (límite de tamaño en `tools.blood`) | siempre |
-| `list_dir` | Lista directorio | siempre |
-| `write_file` | Escribe archivo | `ToolPolicy.write` + modo/aprobación |
-| `run_command` | Ejecuta comando shell | `ToolPolicy.shell` + modo/aprobación |
+| `read_file`, `list_dir` | Lectura/listado en workspace | disponibles |
+| `search_files` | Búsqueda por regex (`rg`/`grep`) | disponible |
+| `web_fetch`, `web_search` | Lectura/búsqueda web | disponibles (con validaciones de URL/fetch) |
+| `git_status`, `git_diff`, `git_log` | Inspección git read-only | disponibles |
+| `read_image` | Lee imagen local y la codifica para modelos con visión | disponible |
+| `write_file`, `edit_file`, `apply_patch` | Modifican archivos | `ToolPolicy.write` + modo/aprobación |
+| `run_command` | Ejecuta comando shell (`sh -c`) | `ToolPolicy.shell` + modo/aprobación |
+| `blood_check`, `blood_test` | Ejecuta `blood check`/`blood test` | `blood_check` también en `plan`; `blood_test` solo fuera de `plan` |
+| `blood_build` | Ejecuta `blood build` | `ToolPolicy.write` |
+| `todo` | Escribe/actualiza TODO local | `ToolPolicy.write` |
+| `http_request` | Request HTTP GET/HEAD (solo lectura) | disponible; no gated por write |
 
 Modos (`mode.blood`, default `build`, `--mode`/`config.json` lo sobreescriben por sesión):
 
 | Modo | `write_file` | `run_command` | Tool specs | Prompt |
 | --- | --- | --- | --- | --- |
-| `plan` | denegado | denegado | solo `read_file`/`list_dir` | propone plan, sin ejecutar |
+| `plan` | denegado | denegado | solo lectura/búsqueda/web/git/check (`read_file`, `list_dir`, `search_files`, `web_*`, `git_*`, `blood_check`, `read_image`) | propone plan, sin ejecutar |
 | `build` | aprobación con diff | aprobación con comando | todas | confirmación por la UI |
 | `auto` | auto + `FilePreview` | aprobación con comando | todas | edita directo, confirma shell |
 | `yolo` | auto + `FilePreview` | auto | todas | autónomo sin preguntar |
@@ -387,7 +400,8 @@ Modos (`mode.blood`, default `build`, `--mode`/`config.json` lo sobreescriben po
 1. `tools.blood`: schema en `tool_specs()`, rama en `dispatch_tool()` + helper con gate si
    corresponde.
 2. `tui_app.blood`: formato legible en `format_tool_call()`.
-3. Test offline en `tools_tests`/`tui_tests` (usar `std.sys.MemFs`/`Process.Test`).
+3. Test offline en `agent_tests.blood` (dispatch/policy de tools) y, si toca UI, `tui_tests.blood`
+   (usar `std.sys.MemFs`/`Process.Test`).
 
 ### Añadir un slash command
 

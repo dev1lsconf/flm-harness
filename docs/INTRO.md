@@ -112,7 +112,7 @@ de Home (sin modal) para que el relevo a la TUI no tenga salto.
 
 | # | Propuesta | Impacto | Esfuerzo | Notas |
 | --- | --- | --- | --- | --- |
-| 1 | **Onboarding first-run**: flag en `~/.config/flm-harness/seen-intro` | Medio | Bajo | Combinar con `--intro`/`--no-intro`. |
+| 1 | **Onboarding first-run**: mostrar el intro completo solo la primera vez y permitir saltarlo/forzarlo por configuración o CLI | Medio | Bajo | Definir la señal de "ya visto" y los flags al implementarlo. |
 | 2 | **ASCII shape con contornos** (`/ \ | _`) alrededor de la gota/letras | Medio | Medio | Variante artesanal además de los look modes. |
 
 ## Referencias

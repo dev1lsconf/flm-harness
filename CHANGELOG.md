@@ -15,23 +15,34 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
   - Consideraciones de ejecución de comandos
   - Proceso de reporte de vulnerabilidades
   - Principios de defensa en profundidad
-
-- **Evaluations system** (`evals/README.md`): directorio con:
-  - Guía de calidad y gates de CI/CD
-  - Benchmarks de rendimiento objetivos
-  - Coverage targets (80% mínimo)
-  - Plantillas para nuevas evaluaciones
+- **Hardening de herramientas** (`tools.blood`): confinamiento de rutas al workspace (solo
+  relativas, sin traversal/absolutas) y rechazo de componentes symlink en las rutas comprobadas;
+  validación SSRF para `web_fetch`/`http_request` (IPs privadas/locales y resolución DNS) con
+  redirects manuales (máx. 5) revalidando cada destino; `run_command` envuelve `sh -c` con
+  `timeout --signal=KILL 30s`; `apply_patch` es transaccional con journal, backup y rollback.
 
 ### Fixed
+
+- **Crashes UTF-8**: el wrap de markdown del TUI y el quote JSON del router respetan fronteras de
+  carácter (`floor_char_boundary`/`ceil_char_boundary`), evitando pánicos con texto multibyte.
+- **Timer del statusline**: el tiempo transcurrido en un turno ocupaba 80 ms por tick cuando el
+  ticker real es de 120 ms; ahora calcula `ticks × 120`.
 
 - **Tests de TUI**: corregir firma de `handle_event` para aceptar parámetro `raw: [u8]` adicional;
   actualizar todas las llamadas en los tests para pasar array vacío `[]` como argumento.
 
-- **Compilación**: agregar `JobKind.ReadClipboard` al enum para soportar lectura de portapapeles
-  con Ctrl+V/Ctrl+Shift+V (feature parcialmente implementado pero con tests rotos).
+- **TUI/portapapeles**: agregar `JobKind.ReadClipboard` y manejo de pegado en chat; el evento de
+  pegado inserta el texto y, si no llega payload, se intenta leer el portapapeles del sistema por
+  comandos disponibles (`wl-paste`/`xclip`/`xsel`/`pbpaste`).
 
 ### Added
 
+- **Set ampliado de herramientas** (`tools.blood`, de 4 a 18 tools): además de `read_file`,
+  `list_dir`, `write_file` y `run_command`, el agente dispone de `edit_file`, `apply_patch`
+  (transaccional), `search_files` (`rg`/`grep`), `web_fetch`, `web_search`, `http_request`
+  (solo GET/HEAD), `git_status`/`git_diff`/`git_log`, `blood_check`/`blood_test`/`blood_build`,
+  `todo` (`.flm/todo.json`) y `read_image` (con aviso si el modelo no parece soportar visión);
+  `mode.blood` filtra el subset de solo lectura en `plan`.
 - **Modos de operación** (`mode.blood`, `config.blood`, `main.blood`, `agent.blood`, `tui_app.blood`):
   `plan` (solo lectura, tool specs read/list, prompt de planificación), `build` (write/shell con
   aprobación por diff/comando), `auto` (escritura auto-aprobada, shell con confirmación) y `yolo`
