@@ -3806,10 +3806,8 @@ priv fn ticker_loop(sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) needs { 
     }
 }
 
-priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, cfg: Config, key: str) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
-    let history: Vec<ChatMessage> = [
-        ChatMessage { role: "system", content: text_content(mode_system_prompt(AgentMode.Build)), tool_calls: .None, tool_call_id: .None }
-    ]
+priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, cfg: Config, key: str, session_id: str, initial_history: Vec<ChatMessage>) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+    let history = initial_history.clone()
     let running = true
     while running {
         let got: Result<Job, str> = try { .Ok(jobs.recv()?) } catch {
@@ -3821,6 +3819,7 @@ priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>,
                 let kind = job.kind
                 if kind == JobKind.Chat {
                     run_job(cfg, key, job, mut history, jobs, rx_sink, waker)
+                    save_session(session_id, history.clone())
                 } else if kind == JobKind.ListModels {
                     list_models(cfg, key, rx_sink, waker)
                 } else if kind == JobKind.ReadClipboard {
@@ -3850,7 +3849,7 @@ priv fn short_cwd(path: str) -> str {
     if name.len() > 0 { "~/…/${name}" } else { "/" }
 }
 
-pub fn run_tui(initial_mode: Option<AgentMode>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
+pub fn run_tui(initial_mode: Option<AgentMode>, resume: Option<SessionData>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
     let cfg = load_config()?
     let key = load_api_key(cfg)?
     let mode: AgentMode = initial_mode ?? config_mode(cfg)
@@ -3868,10 +3867,32 @@ pub fn run_tui(initial_mode: Option<AgentMode>) -> u8 needs { std.sys.Env, std.s
     let pwd = std.sys.Env.var("PWD") ?? ""
     let state = initial_state(cfg.defaultModel.clone(), short_cwd(pwd), mode)
     state.mono = theme_mono_env()
-    run_intro(cfg.defaultModel, state.cwd, mode)
+    let session_id = "s-${std.perf.now_ns()}".clone()
+    let initial_history: Vec<ChatMessage> = [
+        ChatMessage { role: "system", content: text_content(mode_system_prompt(mode)), tool_calls: .None, tool_call_id: .None }
+    ]
+    let restored_entries: Vec<TranscriptEntry> = []
+    match resume {
+        .Some(data) => {
+            session_id = data.id.clone()
+            restored_entries = transcript_from_messages(data.messages)
+            initial_history = data.messages.clone()
+        }
+        .None => {}
+    }
+    let has_restore = restored_entries.len() > 0u64
+    if has_restore {
+        state.transcript = restored_entries
+        state.screen = Screen.Chat
+        state.scroll = 0u64
+        state.transcript.push(TranscriptEntry { role: "system", text: "sesión restaurada (${session_id})" })
+    }
+    if !has_restore {
+        run_intro(cfg.defaultModel, state.cwd, mode)
+    }
     let rc: i32 = 1i32
     scope {
-        let worker = fork { worker_loop(jobs, rx_sink, waker, cfg, key) }
+        let worker = fork { worker_loop(jobs, rx_sink, waker, cfg, key, session_id, initial_history) }
         let ticker = fork { ticker_loop(tick_sink, tick_waker) }
         rc = tui.run(
             mut rt,

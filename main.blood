@@ -27,6 +27,29 @@ priv fn parse_mode_flag(start: u64) -> Result<Option<AgentMode>, str> needs { st
     .Ok(found)
 }
 
+fn parse_resume_args() -> (bool, Option<str>) needs { std.sys.Env } {
+    let continue_last = false
+    let explicit_id: Option<str> = .None
+    loop (i: u64 = 0u64) {
+        let a = std.sys.Env.arg(i) ?? ""
+        if a.len() == 0u64 { break }
+        if a == "--continue" {
+            continue_last = true
+        } else if a == "--resume" {
+            let nxt = std.sys.Env.arg(i + 1u64) ?? ""
+            if nxt.len() > 0u64 && !nxt.starts_with("--") {
+                explicit_id = .Some(nxt.clone())
+                continue(i + 2u64)
+            }
+            continue_last = true
+        } else if a.starts_with("--resume=") {
+            explicit_id = .Some(a[9u64..].clone())
+        }
+        continue(i + 1u64)
+    }
+    (continue_last, explicit_id)
+}
+
 fn cmd_models() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } fails { FlmError } {
     let cfg = load_config()?
     let key = load_api_key(cfg)?
@@ -158,7 +181,10 @@ fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Pro
 }
 
 fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
-    let cmd = std.sys.Env.arg(0) ?? ""
+    let raw_cmd = std.sys.Env.arg(0) ?? ""
+    let cmd = if raw_cmd == "--continue" || raw_cmd == "--resume" || raw_cmd.starts_with("--resume=") { "" } else { raw_cmd }
+    let (continue_last, resume_id) = parse_resume_args()
+    let resume_data = load_resume(continue_last, resume_id)
     match cmd {
         "" => {
             let mode = match parse_mode_flag(0u64) {
@@ -168,7 +194,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
                     return 2
                 }
             }
-            run_tui(mode)?
+            run_tui(mode, resume_data)?
         }
         "tui" => {
             let mode = match parse_mode_flag(1u64) {
@@ -178,7 +204,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
                     return 2
                 }
             }
-            run_tui(mode)?
+            run_tui(mode, resume_data)?
         }
         "--mode" => {
             let mode = match parse_mode_flag(0u64) {
@@ -188,7 +214,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
                     return 2
                 }
             }
-            run_tui(mode)?
+            run_tui(mode, resume_data)?
         }
         "models" => cmd_models()?
         "chat" => cmd_chat()?

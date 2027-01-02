@@ -1,0 +1,60 @@
+namespace flm_harness
+
+fn sess_test_msg(role: str, text: str, id: Option<str>) -> ChatMessage {
+    ChatMessage { role: role.clone(), content: text_content(text), tool_calls: .None, tool_call_id: id.clone() }
+}
+
+test "session save load latest and transcript roundtrip" {
+    provide { std.sys.MemFs } {
+        let msgs: Vec<ChatMessage> = [
+            sess_test_msg("user", "hola", .None),
+            sess_test_msg("assistant", "hola! en que ayudo?", .None),
+        ]
+        save_session("sess-1", msgs.clone())
+
+        let loaded = load_session("sess-1")
+        match loaded {
+            .Some(d) => {
+                assert d.id == "sess-1"
+                assert d.messages.len() == 2u64
+                assert d.messages[1].content.contains("ayudo")
+                let restored = transcript_from_messages(d.messages)
+                assert restored.len() == 2u64
+                assert restored[0].text == "hola"
+                assert !restored[0].text.starts_with("\"")
+                assert restored[1].text.contains("ayudo")
+            }
+            .None => assert false
+        }
+
+        let latest = load_latest_session()
+        match latest {
+            .Some(d) => assert d.id == "sess-1",
+            .None => assert false
+        }
+
+        let entries = transcript_from_messages(msgs)
+        assert entries.len() == 2u64
+        assert entries[0].role == "you"
+        assert entries[0].text == "hola"
+        assert entries[1].role == "assistant"
+        assert entries[1].text.contains("ayudo")
+    }
+}
+
+test "load resume respects explicit id and disabled flag" {
+    provide { std.sys.MemFs } {
+        let msgs: Vec<ChatMessage> = [sess_test_msg("user", "otra", .None)]
+        save_session("sess-2", msgs)
+        let by_id = load_resume(false, .Some("sess-2"))
+        match by_id {
+            .Some(d) => assert d.id == "sess-2",
+            .None => assert false
+        }
+        let disabled = load_resume(false, .None)
+        match disabled {
+            .Some(_) => assert false,
+            .None => assert true
+        }
+    }
+}

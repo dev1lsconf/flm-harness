@@ -1,0 +1,76 @@
+namespace flm_harness
+
+@derive(std.Json)
+pub struct SessionData {
+    pub id: str
+    pub messages: Vec<ChatMessage>
+}
+
+fn sessions_dir() -> str {
+    ".flm/sessions"
+}
+
+fn session_file(id: str) -> str {
+    "${sessions_dir()}/${id}.json"
+}
+
+fn latest_file() -> str {
+    "${sessions_dir()}/latest"
+}
+
+pub fn save_session(id: str, move messages: Vec<ChatMessage>) needs { std.sys.Fs } {
+    let _ = std.sys.Fs.make_dir_all(sessions_dir()) ?? ()
+    let data = SessionData { id: id.clone(), messages }
+    let json = std.json.encode(data)
+    let _ = std.sys.Fs.write_atomic(session_file(id), std.bytes.of_str(json)) ?? ()
+    let _ = std.sys.Fs.write_atomic(latest_file(), std.bytes.of_str(id)) ?? ()
+}
+
+pub fn load_session(id: str) -> Option<SessionData> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(session_file(id)) ?? ""
+    if text.len() == 0u64 {
+        return .None
+    }
+    let decoded: Option<SessionData> = try {
+        .Some(std.json.decode<SessionData>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    decoded
+}
+
+pub fn load_latest_session() -> Option<SessionData> needs { std.sys.Fs } {
+    let id = (std.sys.Fs.read_text(latest_file()) ?? "").trim()
+    if id.len() == 0u64 {
+        return .None
+    }
+    load_session(id)
+}
+
+pub fn load_resume(continue_last: bool, explicit_id: Option<str>) -> Option<SessionData> needs { std.sys.Fs } {
+    match explicit_id {
+        .Some(id) => load_session(id),
+        .None => if continue_last { load_latest_session() } else { .None },
+    }
+}
+
+// Rebuilds the visible chat transcript from the model-facing history.
+// Tool/system messages are not rendered as bubbles; the full structured
+// history (including tool calls and ids) is still restored for the model.
+pub fn transcript_from_messages(messages: Vec<ChatMessage>) -> Vec<TranscriptEntry> {
+    let out: Vec<TranscriptEntry> = []
+    for m in messages {
+        if m.role == "user" {
+            let text = std.json.decode<str>(m.content) ?? ""
+            if text.len() > 0u64 {
+                out.push(TranscriptEntry { role: "you", text })
+            }
+        } else if m.role == "assistant" {
+            let text = std.json.decode<str>(m.content) ?? ""
+            if text.len() > 0u64 {
+                out.push(TranscriptEntry { role: "assistant", text })
+            }
+        }
+    }
+    out
+}
