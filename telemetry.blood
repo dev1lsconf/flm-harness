@@ -227,3 +227,39 @@ pub fn log_path_from_values(flag: str, file: str) -> Option<str> {
 pub fn resolve_log_path() -> Option<str> needs { std.sys.Env } {
     log_path_from_values(std.sys.Env.var("FLM_LOG") ?? "", std.sys.Env.var("FLM_LOG_FILE") ?? "")
 }
+
+// OpenMetrics/Prometheus text exposition rendered from the cumulative
+// .flm/metrics.json document. Stable names; counters end in _total.
+pub fn prometheus_metrics(m: Metrics) -> str {
+    let o = ""
+    o.push("# HELP flm_agent_runs_total Completed headless `flm agent` runs.\n")
+    o.push("# TYPE flm_agent_runs_total counter\nflm_agent_runs_total ${m.agent_runs}\n")
+    o.push("# HELP flm_tui_turns_total Completed TUI chat turns.\n")
+    o.push("# TYPE flm_tui_turns_total counter\nflm_tui_turns_total ${m.tui_turns}\n")
+    o.push("# HELP flm_steps_total Agent/model loop iterations.\n")
+    o.push("# TYPE flm_steps_total counter\nflm_steps_total ${m.steps}\n")
+    o.push("# HELP flm_tool_calls_total Tool executions attempted.\n")
+    o.push("# TYPE flm_tool_calls_total counter\nflm_tool_calls_total ${m.tool_calls}\n")
+    o.push("# HELP flm_tool_errors_total Tool results that returned an error.\n")
+    o.push("# TYPE flm_tool_errors_total counter\nflm_tool_errors_total ${m.tool_errors}\n")
+    o.push("# HELP flm_denials_total Calls blocked by deny rules or permissions.\n")
+    o.push("# TYPE flm_denials_total counter\nflm_denials_total ${m.denials}\n")
+    o.push("# HELP flm_hook_blocks_total Calls blocked by pre_tool hooks.\n")
+    o.push("# TYPE flm_hook_blocks_total counter\nflm_hook_blocks_total ${m.hook_blocks}\n")
+    o.push("# HELP flm_stop_checks_total End-of-turn verification checks run.\n")
+    o.push("# TYPE flm_stop_checks_total counter\nflm_stop_checks_total ${m.stop_checks}\n")
+    o.push("# HELP flm_stop_failures_total End-of-turn checks that failed.\n")
+    o.push("# TYPE flm_stop_failures_total counter\nflm_stop_failures_total ${m.stop_failures}\n")
+    o.push("# HELP flm_stop_retries_total Model retries requested by failed checks.\n")
+    o.push("# TYPE flm_stop_retries_total counter\nflm_stop_retries_total ${m.stop_retries}\n")
+    o.push("# HELP flm_tokens_total Tokens by kind.\n")
+    o.push("# TYPE flm_tokens_total counter\n")
+    o.push("flm_tokens_total{kind=\"prompt\"} ${m.tokens_prompt}\n")
+    o.push("flm_tokens_total{kind=\"completion\"} ${m.tokens_completion}\n")
+    o.push("flm_tokens_total{kind=\"total\"} ${m.tokens_total}\n")
+    o.push("# HELP flm_duration_ms_total Cumulative measured turn duration in milliseconds.\n")
+    o.push("# TYPE flm_duration_ms_total counter\nflm_duration_ms_total ${m.duration_ms}\n")
+    o.push("# HELP flm_recent_events Number of retained recent events.\n")
+    o.push("# TYPE flm_recent_events gauge\nflm_recent_events ${m.recent.len()}\n")
+    o
+}

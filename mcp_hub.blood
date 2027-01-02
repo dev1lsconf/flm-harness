@@ -1,10 +1,9 @@
 namespace flm_harness
 
-// MCP phase-1 client: stdio servers with namespaced tools
-// (`mcp__<server>__<tool>`). Each operation owns its Child/Client as locals:
-// `mcp_connect` lists tools and closes the handshake process, and each
-// `mcp_hub_call` opens a fresh stdio connection, calls one tool and closes it.
-// Long-lived connection pooling is a later optimization.
+// MCP phase-1 client: stdio + Streamable-HTTP transports with namespaced
+// tools (`mcp__<server>__<tool>`) and two resource browser tools
+// (`list_mcp_resources`, `read_mcp_resource`). Each operation owns its
+// connection as locals (connect -> initialize -> call -> close).
 
 const MCP_PREFIX: str = "mcp__"
 
@@ -15,10 +14,20 @@ pub struct McpToolInfo {
     pub schema_json: str
 }
 
+pub struct McpResourceInfo {
+    pub uri: str
+    pub name: str
+    pub description: str
+    pub mime: str
+}
+
 pub struct McpServerInfo {
     pub name: str
+    pub kind: str
     pub command: str
     pub args: Vec<str>
+    pub url: Option<str>
+    pub bearer: Option<str>
     pub tools: Vec<McpToolInfo>
 }
 
@@ -27,11 +36,21 @@ pub struct McpHub {
     pub connect_errors: Vec<str>
 }
 
+@derive(std.Json)
+pub struct McpResourceListArgs {
+    pub server: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct McpResourceReadArgs {
+    pub server: str = ""
+    pub uri: str = ""
+}
+
 pub fn mcp_tool_name(server: str, tool: str) -> str {
     "${MCP_PREFIX}${server}__${tool}"
 }
 
-// Splits `mcp__<server>__<tool>` into (server, tool).
 pub fn split_mcp_tool(full: str) -> Option<(str, str)> {
     if !full.starts_with(MCP_PREFIX) {
         return .None
@@ -95,6 +114,27 @@ pub fn mcp_hub_specs(hub: McpHub) -> Vec<ToolSpec> {
     out
 }
 
+pub fn mcp_resource_tool_specs() -> Vec<ToolSpec> {
+    [
+        ToolSpec {
+            kind: "function",
+            function: ToolFunctionSpec {
+                name: "list_mcp_resources",
+                description: "List resources exposed by connected MCP servers (uri, name, mime). Optionally filter by server.",
+                parameters: r#"{"type":"object","properties":{"server":{"type":"string","description":"optional MCP server name"}}}"#,
+            },
+        },
+        ToolSpec {
+            kind: "function",
+            function: ToolFunctionSpec {
+                name: "read_mcp_resource",
+                description: "Read a resource by server name and uri from a connected MCP server.",
+                parameters: r#"{"type":"object","properties":{"server":{"type":"string"},"uri":{"type":"string"}},"required":["server","uri"]}"#,
+            },
+        },
+    ]
+}
+
 fn mcp_extract_text(result: mcp.client.ToolResult) -> str {
     let out = ""
     for content in result.content {
@@ -117,6 +157,29 @@ fn mcp_extract_text(result: mcp.client.ToolResult) -> str {
     }
 }
 
+fn resource_contents_text(contents: Vec<mcp.Resource.Contents>) -> str {
+    let out = ""
+    for c in contents {
+        match c {
+            .Text { uri, text, .. } => {
+                out.push("### ${uri}\n")
+                out.push(text)
+                out.push("\n")
+            }
+            .Blob { uri, blob_base64, .. } => {
+                out.push("### ${uri}\n[blob resource, ${blob_base64.len()} bytes base64]\n")
+            }
+        }
+    }
+    if out.len() == 0u64 { "(resource is empty)" } else { out }
+}
+
+fn resource_info_from(r: mcp.Resource) -> McpResourceInfo {
+    let description = match r.description { .Some(d) => d.clone(), .None => "" }
+    let mime = match r.mime_type { .Some(m) => m.clone(), .None => "" }
+    McpResourceInfo { uri: r.uri.clone(), name: r.name.clone(), description, mime }
+}
+
 fn spawn_server(command: str, args: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.command(command)
     for a in args {
@@ -125,13 +188,16 @@ fn spawn_server(command: str, args: Vec<str>) -> std.sys.Command {
     cmd
 }
 
-// Connects once (the MCP handshake runs inside `mcp.process.connect`), lists
-// tools and closes. Returns a plain-data server descriptor.
-fn inspect_server(sc: McpServerConfig) -> Result<McpServerInfo, str> needs { std.sys.Process, std.sys.Clock } {
+fn stdio_client_config() -> mcp.client.Client.Config {
+    mcp.client.Client.Config.new("flm-harness", "0.1.0")
+}
+
+// ----------------------------- stdio -----------------------------
+
+fn inspect_stdio(sc: McpServerConfig) -> Result<McpServerInfo, str> needs { std.sys.Process, std.sys.Clock } {
     try {
         let cmd = spawn_server(sc.command, sc.args)
-        let client_cfg = mcp.client.Client.Config.new("flm-harness", "0.1.0")
-        let (child, client) = mcp.process.connect(cmd, client_cfg, mcp.process.Config {})?
+        let (child, client) = mcp.process.connect(cmd, stdio_client_config(), mcp.process.Config {})?
         defer child.close(mut client)
 
         let list_id = client.list_tools_page()?
@@ -161,37 +227,24 @@ fn inspect_server(sc: McpServerConfig) -> Result<McpServerInfo, str> needs { std
         if !matched {
             return .Err("mcp tools/list: no matching response from '${sc.name}'")
         }
-        .Ok(McpServerInfo { name: sc.name.clone(), command: sc.command.clone(), args: sc.args.clone(), tools })
+        .Ok(McpServerInfo {
+            name: sc.name.clone(),
+            kind: "stdio",
+            command: sc.command.clone(),
+            args: sc.args.clone(),
+            url: .None,
+            bearer: .None,
+            tools,
+        })
     } catch {
         e => .Err("${e}")
     }
 }
 
-pub fn mcp_connect(cfg: Config) -> McpHub needs { std.sys.Process, std.sys.Clock } {
-    let servers: Vec<McpServerInfo> = []
-    let errors: Vec<str> = []
-    for sc in cfg.mcp_servers {
-        if !sc.enabled {
-            continue
-        }
-        if sc.name.trim().len() == 0u64 || sc.command.trim().len() == 0u64 {
-            errors.push("mcp server with empty name/command skipped")
-            continue
-        }
-        match inspect_server(sc) {
-            .Ok(info) => servers.push(info),
-            .Err(msg) => errors.push(msg),
-        }
-    }
-    McpHub { servers, connect_errors: errors }
-}
-
-// Opens a fresh connection, performs one tools/call and closes it.
-fn call_server_tool(server: McpServerInfo, tool: str, args_json: str) -> Result<str, str> needs { std.sys.Process, std.sys.Clock } {
+fn stdio_call_tool(s: McpServerInfo, tool: str, args_json: str) -> Result<str, str> needs { std.sys.Process, std.sys.Clock } {
     try {
-        let cmd = spawn_server(server.command, server.args)
-        let client_cfg = mcp.client.Client.Config.new("flm-harness", "0.1.0")
-        let (child, client) = mcp.process.connect(cmd, client_cfg, mcp.process.Config {})?
+        let cmd = spawn_server(s.command, s.args)
+        let (child, client) = mcp.process.connect(cmd, stdio_client_config(), mcp.process.Config {})?
         defer child.close(mut client)
 
         let has_args = args_json.trim().len() > 0u64 && args_json.trim() != "{}"
@@ -211,18 +264,9 @@ fn call_server_tool(server: McpServerInfo, tool: str, args_json: str) -> Result<
                 .Event { event: .Response { call, response: .CallTool { outcome } } } => {
                     if call == call_id {
                         match outcome {
-                            .Complete { result } => {
-                                answer.push(mcp_extract_text(result))
-                                done = true
-                            }
-                            .InputRequired { .. } => {
-                                answer.push("error: mcp tool requested interactive input (unsupported in flm)")
-                                done = true
-                            }
-                            .Other { result_type, .. } => {
-                                answer.push("error: mcp unexpected call outcome: ${result_type}")
-                                done = true
-                            }
+                            .Complete { result } => { answer.push(mcp_extract_text(result)); done = true }
+                            .InputRequired { .. } => { answer.push("error: mcp tool requested interactive input (unsupported in flm)"); done = true }
+                            .Other { result_type, .. } => { answer.push("error: mcp unexpected call outcome: ${result_type}"); done = true }
                         }
                     }
                 }
@@ -246,7 +290,181 @@ fn call_server_tool(server: McpServerInfo, tool: str, args_json: str) -> Result<
     }
 }
 
-pub fn mcp_hub_call(hub: McpHub, full_name: str, args_json: str) -> str needs { std.sys.Process, std.sys.Clock } {
+fn stdio_list_resources(s: McpServerInfo) -> Result<Vec<McpResourceInfo>, str> needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let cmd = spawn_server(s.command, s.args)
+        let (child, client) = mcp.process.connect(cmd, stdio_client_config(), mcp.process.Config {})?
+        defer child.close(mut client)
+        let rid = client.list_resources_page(.None, mcp.client.RequestOptions {})?
+        let out: Vec<McpResourceInfo> = []
+        let events: u64 = 0u64
+        let done = false
+        while !done && events < 25u64 {
+            let step = child.next(mut client)?
+            match step {
+                .Event { event: .Response { call, response: .Resources { page } } } => {
+                    if call == rid {
+                        for r in page.resources { out.push(resource_info_from(r)) }
+                        done = true
+                    }
+                }
+                .Event { event: .Failed { call, .. } } => { if call == rid { done = true } }
+                _ => {}
+            }
+            events += 1u64
+        }
+        .Ok(out)
+    } catch {
+        e => .Err("${e}")
+    }
+}
+
+fn stdio_read_resource(s: McpServerInfo, uri: str) -> Result<str, str> needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let cmd = spawn_server(s.command, s.args)
+        let (child, client) = mcp.process.connect(cmd, stdio_client_config(), mcp.process.Config {})?
+        defer child.close(mut client)
+        let rid = client.read_resource(uri, mcp.client.RequestOptions {})?
+        let answer = ""
+        let events: u64 = 0u64
+        let done = false
+        while !done && events < 25u64 {
+            let step = child.next(mut client)?
+            match step {
+                .Event { event: .Response { call, response: .ReadResource { result } } } => {
+                    if call == rid {
+                        answer.push(resource_contents_text(result.contents))
+                        done = true
+                    }
+                }
+                .Event { event: .Failed { call, error } } => {
+                    if call == rid { answer.push("error: mcp resource read failed: ${error}"); done = true }
+                }
+                _ => {}
+            }
+            events += 1u64
+        }
+        if !done { return .Err("mcp resources/read: no response for '${uri}'") }
+        .Ok(answer)
+    } catch {
+        e => .Err("${e}")
+    }
+}
+
+// ------------------------------ http ------------------------------
+
+fn http_client_config(s: McpServerInfo) -> mcp.http.Client.Config {
+    let endpoint = match s.url { .Some(u) => u.clone(), .None => "" }
+    mcp.http.Client.Config {
+        endpoint,
+        client: stdio_client_config(),
+        bearer: s.bearer.clone(),
+    }
+}
+
+fn inspect_http(sc: McpServerConfig) -> Result<McpServerInfo, str> needs { http.Client, std.sys.Clock } {
+    try {
+        let endpoint = match sc.url { .Some(u) => u.clone(), .None => "" }
+        let hcfg = mcp.http.Client.Config {
+            endpoint,
+            client: stdio_client_config(),
+            bearer: sc.bearer.clone(),
+        }
+        let hc = mcp.http.Client.connect(hcfg)?
+        hc.start()?
+        let tools: Vec<McpToolInfo> = []
+        for t in hc.list_tools()? {
+            tools.push(tool_info_from(sc.name, t))
+        }
+        hc.close()
+        .Ok(McpServerInfo {
+            name: sc.name.clone(),
+            kind: "http",
+            command: "",
+            args: [],
+            url: sc.url.clone(),
+            bearer: sc.bearer.clone(),
+            tools,
+        })
+    } catch {
+        e => .Err("${e}")
+    }
+}
+
+fn http_call_tool(s: McpServerInfo, tool: str, args_json: str) -> Result<str, str> needs { http.Client, std.sys.Clock } {
+    try {
+        let hc = mcp.http.Client.connect(http_client_config(s))?
+        hc.start()?
+        let has_args = args_json.trim().len() > 0u64 && args_json.trim() != "{}"
+        let outcome = if has_args {
+            let obj = mcp.JsonObject.parse(args_json)?
+            hc.call_tool(tool, .Some(obj), mcp.client.RequestOptions {}, .None)?
+        } else {
+            hc.call_tool(tool, .None, mcp.client.RequestOptions {}, .None)?
+        }
+        let answer = match outcome {
+            .Complete { result } => mcp_extract_text(result),
+            .InputRequired { .. } => "error: mcp tool requested interactive input (unsupported in flm)",
+            .Other { result_type, .. } => "error: mcp unexpected call outcome: ${result_type}",
+        }
+        hc.close()
+        .Ok(answer)
+    } catch {
+        mcp.Error { message, .. } => .Err("mcp arguments: ${message}"),
+        mcp.http.Client.Error { inner, .. } => .Err("${inner.message}"),
+    }
+}
+
+fn http_list_resources(s: McpServerInfo) -> Result<Vec<McpResourceInfo>, str> needs { http.Client, std.sys.Clock } {
+    try {
+        let hc = mcp.http.Client.connect(http_client_config(s))?
+        hc.start()?
+        let page = hc.list_resources_page(.None, mcp.client.RequestOptions {})?
+        let out: Vec<McpResourceInfo> = []
+        for r in page.resources { out.push(resource_info_from(r)) }
+        hc.close()
+        .Ok(out)
+    } catch {
+        e => .Err("${e}")
+    }
+}
+
+fn http_read_resource(s: McpServerInfo, uri: str) -> Result<str, str> needs { http.Client, std.sys.Clock } {
+    try {
+        let hc = mcp.http.Client.connect(http_client_config(s))?
+        hc.start()?
+        let read = hc.read_resource(uri, mcp.client.RequestOptions {})?
+        let text = resource_contents_text(read.contents)
+        hc.close()
+        .Ok(text)
+    } catch {
+        e => .Err("${e}")
+    }
+}
+
+// ----------------------------- hub API -----------------------------
+
+pub fn mcp_connect(cfg: Config) -> McpHub needs { std.sys.Process, std.sys.Clock, http.Client } {
+    let servers: Vec<McpServerInfo> = []
+    let errors: Vec<str> = []
+    for sc in cfg.mcp_servers {
+        if !sc.enabled { continue }
+        let has_command = sc.command.trim().len() > 0u64
+        let has_url = match sc.url { .Some(u) => u.trim().len() > 0u64, .None => false }
+        if sc.name.trim().len() == 0u64 || (!has_command && !has_url) {
+            errors.push("mcp server '${sc.name}' needs command (stdio) or url (http); skipped")
+            continue
+        }
+        let attempted = if has_url { inspect_http(sc) } else { inspect_stdio(sc) }
+        match attempted {
+            .Ok(info) => servers.push(info),
+            .Err(msg) => errors.push(msg),
+        }
+    }
+    McpHub { servers, connect_errors: errors }
+}
+
+pub fn mcp_hub_call(hub: McpHub, full_name: str, args_json: str) -> str needs { std.sys.Process, std.sys.Clock, http.Client } {
     let parsed = split_mcp_tool(full_name)
     let (server_name, tool) = match parsed {
         .Some(p) => p,
@@ -254,28 +472,85 @@ pub fn mcp_hub_call(hub: McpHub, full_name: str, args_json: str) -> str needs { 
     }
     for server in hub.servers {
         if server.name == server_name {
-            match call_server_tool(server, tool, args_json) {
-                .Ok(text) => return text,
-                .Err(msg) => return msg,
+            let result = if server.kind == "http" {
+                http_call_tool(server, tool, args_json)
+            } else {
+                stdio_call_tool(server, tool, args_json)
             }
+            return match result { .Ok(t) => t, .Err(e) => e }
         }
     }
     "error: mcp server '${server_name}' is not connected"
 }
 
-// Deny/pre-hook gate, MCP call, then post-hook note — same guardrail shape as
-// dispatch_with_hooks for local tools.
-pub fn mcp_dispatch(cfg: Config, hub: McpHub, full_name: str, args_json: str) -> str needs { std.sys.Process, std.sys.Clock } {
+pub fn mcp_dispatch(cfg: Config, hub: McpHub, full_name: str, args_json: str) -> str needs { std.sys.Process, std.sys.Clock, http.Client } {
     match tool_gate(cfg, full_name, args_json) {
         .Some(blocked) => blocked,
         .None => {
             let result = mcp_hub_call(hub, full_name, args_json)
             let note = post_hooks_note(cfg, full_name, args_json)
-            if note.len() > 0u64 {
-                "${result}\n${note}"
+            if note.len() > 0u64 { "${result}\n${note}" } else { result }
+        }
+    }
+}
+
+fn format_resource_list(server: str, resources: Vec<McpResourceInfo>) -> str {
+    let out = "## ${server}\n"
+    if resources.len() == 0u64 {
+        out.push("(no resources)\n")
+        return out
+    }
+    for r in resources {
+        let mime = if r.mime.len() > 0u64 { r.mime } else { "-" }
+        out.push("${r.uri}\t${r.name}\t${mime}\n")
+    }
+    out
+}
+
+pub fn mcp_list_resources(hub: McpHub, args_json: str) -> str needs { std.sys.Process, std.sys.Clock, http.Client } {
+    let args = std.json.decode<McpResourceListArgs>(args_json) ?? McpResourceListArgs { server: .None }
+    let filter = match args.server { .Some(s) => s, .None => "" }
+    let out = ""
+    for server in hub.servers {
+        if filter.len() > 0u64 && server.name != filter { continue }
+        let listed = if server.kind == "http" { http_list_resources(server) } else { stdio_list_resources(server) }
+        match listed {
+            .Ok(resources) => out.push(format_resource_list(server.name, resources)),
+            .Err(e) => out.push("## ${server.name}\nerror: ${e}\n"),
+        }
+    }
+    if out.len() == 0u64 { "no mcp resources (no connected servers or filter mismatch)" } else { out }
+}
+
+pub fn mcp_read_resource(hub: McpHub, args_json: str) -> str needs { std.sys.Process, std.sys.Clock, http.Client } {
+    let args = std.json.decode<McpResourceReadArgs>(args_json) ?? McpResourceReadArgs { server: "", uri: "" }
+    if args.server.len() == 0u64 || args.uri.len() == 0u64 {
+        return "error: read_mcp_resource requires server and uri"
+    }
+    for server in hub.servers {
+        if server.name == args.server {
+            let result = if server.kind == "http" {
+                http_read_resource(server, args.uri)
             } else {
-                result
+                stdio_read_resource(server, args.uri)
             }
+            return match result { .Ok(t) => t, .Err(e) => e }
+        }
+    }
+    "error: mcp server '${args.server}' is not connected"
+}
+
+pub fn mcp_resource_dispatch(cfg: Config, hub: McpHub, name: str, args_json: str) -> str needs { std.sys.Process, std.sys.Clock, http.Client } {
+    match tool_gate(cfg, name, args_json) {
+        .Some(blocked) => blocked,
+        .None => {
+            let result = if name == "list_mcp_resources" {
+                mcp_list_resources(hub, args_json)
+            } else {
+                mcp_read_resource(hub, args_json)
+            }
+            let note = post_hooks_note(cfg, name, args_json)
+            if note.len() > 0u64 { "${result}\n${note}" } else { result }
         }
     }
 }

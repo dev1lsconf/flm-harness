@@ -37,8 +37,10 @@ pub struct ProjectSettings {
 @derive(std.Json, Eq, Show)
 pub struct McpServerConfig {
     name: str
-    command: str
+    command: str = ""
     args: Vec<str> = []
+    url: Option<str> = .None
+    bearer: Option<str> = .None
     enabled: bool = true
 }
 

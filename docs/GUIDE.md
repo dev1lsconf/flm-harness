@@ -448,14 +448,15 @@ Modos (`mode.blood`, default `build`, `--mode`/`config.json` lo sobreescriben po
 - No hay eval de strings de usuario en shell fuera de `run_command`; el binario no abre red más
   allá de los endpoints configurados.
 
-### Cliente MCP (fase 1: stdio)
+### Cliente MCP: stdio, Streamable-HTTP y resources
 
-`config.json` acepta `mcp_servers`:
+`config.json` acepta `mcp_servers` con transporte stdio (`command`/`args`) u HTTP (`url`, `bearer` opcional):
 
 ```json
 {
   "mcp_servers": [
-    { "name": "echo", "command": "node", "args": ["./mcp/echo.mjs"], "enabled": true }
+    { "name": "echo", "command": "node", "args": ["./mcp/echo.mjs"], "enabled": true },
+    { "name": "remote", "url": "https://mcp.example.com/mcp", "bearer": "$TOKEN" }
   ]
 }
 ```
@@ -463,8 +464,11 @@ Modos (`mode.blood`, default `build`, `--mode`/`config.json` lo sobreescriben po
 - Al iniciar un turno con permiso `shell` el harness lanza cada servidor por stdio (JSON-RPC
   newline), hace `initialize` + `tools/list` y expone cada tool como
   `mcp__<server>__<tool>` con su `inputSchema` como schema de función.
-- La v1 abre una conexión por `tools/call` (y otra para listar) y la cierra al terminar; no hay
-  pool persistente ni transporte HTTP, resources, prompts u OAuth (fases siguientes). El entorno
+- Las tools se exponen como `mcp__<server>__<tool>` con su `inputSchema` como schema de función;
+  el transporte HTTP usa el cliente de alto nivel `mcp.http` (mismo modelo de llamada por operación).
+- **Resources**: además de las tools, el harness expone `list_mcp_resources` (`{server?}`) y
+  `read_mcp_resource` (`{server, uri}`), que llaman a `resources/list` y `resources/read` en
+  stdio y HTTP; el contenido `Text` se inyecta al modelo y los `Blob` se marcan con su tamaño. El entorno
   del servidor hereda el de `flm` (útil para API keys ya exportadas).
 - Los resultados de contenido `text` se reinyectan como tool message; el resto de tipos se marcan
   como `[image]`/`[resource]`.
@@ -564,7 +568,9 @@ Cada corrida de `flm agent` y cada turno de la TUI acumula contadores en
 conserva los últimos 20 eventos compactos. El documento es local (`.flm/` está ignorado por
 git) y si se corrompe se trata como vacío.
 
-- `flm stats` imprime el resumen actual.
+- `flm stats` imprime el resumen actual; `flm stats --json` vuelca el documento de métricas y
+  `flm metrics` lo expone en formato **Prometheus/OpenMetrics** (`flm_*_total`, labels `kind` de
+  tokens, gauge `flm_recent_events`), listo para redirigir a un `.prom`/node-exporter.
 - La clasificación de resultados (`result_is_error`/`result_is_denial`/`result_is_hook_block`)
   y la acumulación (`metrics_record_turn`) son funciones puras cubiertas por
   `telemetry_tests.blood`; la persistencia se testea sobre `std.sys.MemFs`.

@@ -1,0 +1,15 @@
+{
+  "prompt": "usá la tool MCP http echo",
+  "max_steps": 6,
+  "mode": "yolo",
+  "setup": ["node", "__MCP_HTTP_SERVER__"],
+  "config": {
+    "mcp_servers": [
+      { "name": "echoh", "url": "http://127.0.0.1:__MCP_HTTP_PORT__/mcp", "enabled": true }
+    ]
+  },
+  "responses": [
+    { "type": "tool_calls", "calls": [ { "name": "mcp__echoh__echo", "arguments": { "text": "http-mcp-99" } } ] },
+    { "type": "final", "content": "EVAL_HTTP_MCP_OK" }
+  ]
+}

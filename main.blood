@@ -7,7 +7,7 @@ priv fn out(text: str) needs { std.sys.Stdio } fails { FlmError } {
 }
 
 priv fn usage() needs { std.sys.Stdio } fails { FlmError } {
-    out("FLM — Fast · Lean · Minimal\n\nflm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui [--mode M]                  alias de la TUI; M = plan|build|auto|yolo\n  models                          lista modelos del router configurado\n  chat [--model M] [--stream] <text>   chat completion vía router OpenAI-compatible\n  agent [--model M] [--mode M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop vía router OpenAI-compatible\n  stats                           métricas acumuladas de sesiones (.flm/metrics.json)\n  doctor                          chequeo offline de toolchain, config y API key\n  help                            muestra esta ayuda\n\nlogging:\n  FLM_LOG=1                       escribe logs JSONL en .flm/logs/flm.jsonl\n  FLM_LOG_FILE=<ruta>             ruta alternativa del archivo de log\n")?
+    out("FLM — Fast · Lean · Minimal\n\nflm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui [--mode M]                  alias de la TUI; M = plan|build|auto|yolo\n  models                          lista modelos del router configurado\n  chat [--model M] [--stream] <text>   chat completion vía router OpenAI-compatible\n  agent [--model M] [--mode M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop vía router OpenAI-compatible\n  stats [--json]                  métricas (.flm/metrics.json); `metrics` las exporta en Prometheus\n  doctor                          chequeo offline de toolchain, config y API key\n  help                            muestra esta ayuda\n\nlogging:\n  FLM_LOG=1                       escribe logs JSONL en .flm/logs/flm.jsonl\n  FLM_LOG_FILE=<ruta>             ruta alternativa del archivo de log\n")?
 }
 
 priv fn parse_mode_flag(start: u64) -> Result<Option<AgentMode>, str> needs { std.sys.Env } {
@@ -25,6 +25,17 @@ priv fn parse_mode_flag(start: u64) -> Result<Option<AgentMode>, str> needs { st
         continue(i + 1)
     }
     .Ok(found)
+}
+
+fn stats_json_flag() -> bool needs { std.sys.Env } {
+    let found = false
+    loop (i: u64 = 1u64) {
+        let a = std.sys.Env.arg(i) ?? ""
+        if a.len() == 0u64 { break }
+        if a == "--json" { found = true; break }
+        continue(i + 1u64)
+    }
+    found
 }
 
 fn parse_resume_args() -> (bool, Option<str>) needs { std.sys.Env } {
@@ -219,7 +230,16 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
         "models" => cmd_models()?
         "stats" => {
             let metrics = load_metrics()
-            out(format_stats(metrics))?
+            if stats_json_flag() {
+                out("${std.json.encode(metrics)}\n")?
+            } else {
+                out(format_stats(metrics))?
+            }
+            0u8
+        }
+        "metrics" => {
+            let metrics = load_metrics()
+            out(prometheus_metrics(metrics))?
             0u8
         }
         "doctor" => {

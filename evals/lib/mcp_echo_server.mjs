@@ -61,6 +61,28 @@ rl.on('line', (line) => {
     });
     return;
   }
+  if (method === 'resources/list') {
+    reply(id, {
+      resources: [{
+        uri: 'echo://note/1',
+        name: 'note.txt',
+        description: 'Nota de prueba del servidor echo',
+        mimeType: 'text/plain',
+      }],
+    });
+    return;
+  }
+  if (method === 'resources/read') {
+    const uri = (params && params.uri) || '';
+    reply(id, {
+      contents: [{
+        uri,
+        mimeType: 'text/plain',
+        text: `RESOURCE_BODY:${uri}:hola-recurso-55`,
+      }],
+    });
+    return;
+  }
   if (isRequest) fail(id, -32601, `Method not found: ${method}`);
 });
 rl.on('close', () => process.exit(0));
