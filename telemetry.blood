@@ -1,0 +1,229 @@
+namespace flm_harness
+
+// Durable, dependency-free run metrics and a bounded recent-event trail.
+// The cumulative document lives in .flm/metrics.json and is updated with the
+// same atomic write pattern as .flm/todo.json.
+
+const METRICS_FILE: str = ".flm/metrics.json"
+const RECENT_CAP: u64 = 20u64
+
+@derive(std.Json, Eq, Show)
+pub struct MetricEvent {
+    kind: str
+    detail: str = ""
+    n: u64 = 1u64
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Metrics {
+    agent_runs: u64 = 0u64
+    tui_turns: u64 = 0u64
+    steps: u64 = 0u64
+    tool_calls: u64 = 0u64
+    tool_errors: u64 = 0u64
+    denials: u64 = 0u64
+    hook_blocks: u64 = 0u64
+    stop_checks: u64 = 0u64
+    stop_failures: u64 = 0u64
+    stop_retries: u64 = 0u64
+    tokens_prompt: u64 = 0u64
+    tokens_completion: u64 = 0u64
+    tokens_total: u64 = 0u64
+    duration_ms: u64 = 0u64
+    recent: Vec<MetricEvent> = []
+}
+
+// Per-turn counters collected by either loop. Everything is cumulative for
+// the turn; the scope ("agent" | "tui") selects the run/turn counter.
+pub struct TurnStats {
+    pub steps: u64
+    pub tool_calls: u64
+    pub tool_errors: u64
+    pub denials: u64
+    pub hook_blocks: u64
+    pub stop_checks: u64
+    pub stop_failures: u64
+    pub stop_retries: u64
+    pub tokens_prompt: u64
+    pub tokens_completion: u64
+    pub tokens_total: u64
+    pub duration_ms: u64
+}
+
+pub fn empty_metrics() -> Metrics {
+    Metrics {
+        agent_runs: 0u64,
+        tui_turns: 0u64,
+        steps: 0u64,
+        tool_calls: 0u64,
+        tool_errors: 0u64,
+        denials: 0u64,
+        hook_blocks: 0u64,
+        stop_checks: 0u64,
+        stop_failures: 0u64,
+        stop_retries: 0u64,
+        tokens_prompt: 0u64,
+        tokens_completion: 0u64,
+        tokens_total: 0u64,
+        duration_ms: 0u64,
+        recent: [],
+    }
+}
+
+pub fn metrics_file() -> str {
+    METRICS_FILE
+}
+
+pub fn load_metrics() -> Metrics needs { std.sys.Fs } {
+    let text: str = std.sys.Fs.read_text(METRICS_FILE) ?? ""
+    if text.trim().len() == 0u64 {
+        return empty_metrics()
+    }
+    let decoded: Option<Metrics> = try {
+        .Some(std.json.decode<Metrics>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    match decoded {
+        .Some(m) => m,
+        .None => empty_metrics(),
+    }
+}
+
+pub fn save_metrics(m: Metrics) needs { std.sys.Fs } {
+    let _ = std.sys.Fs.make_dir_all(".flm") ?? ()
+    let json = std.json.encode(m)
+    let _ = std.sys.Fs.write_atomic(METRICS_FILE, std.bytes.of_str(json)) ?? ()
+}
+
+fn push_event(mut m: Metrics, kind: str, detail: str, n: u64) {
+    m.recent.push(MetricEvent { kind: kind.clone(), detail: detail.clone(), n })
+    if m.recent.len() > RECENT_CAP {
+        let excess = m.recent.len() - RECENT_CAP
+        let kept: Vec<MetricEvent> = []
+        let i: u64 = 0u64
+        for ev in move std.mem.take(mut m.recent) {
+            if i >= excess {
+                kept.push(ev)
+            }
+            i += 1u64
+        }
+        m.recent = kept
+    }
+}
+
+// Adds one turn of counters into the cumulative document and records a few
+// compact events for `flm stats`.
+pub fn metrics_record_turn(mut m: Metrics, t: TurnStats, scope: str) {
+    if scope == "agent" {
+        m.agent_runs += 1u64
+    } else {
+        m.tui_turns += 1u64
+    }
+    m.steps += t.steps
+    m.tool_calls += t.tool_calls
+    m.tool_errors += t.tool_errors
+    m.denials += t.denials
+    m.hook_blocks += t.hook_blocks
+    m.stop_checks += t.stop_checks
+    m.stop_failures += t.stop_failures
+    m.stop_retries += t.stop_retries
+    m.tokens_prompt += t.tokens_prompt
+    m.tokens_completion += t.tokens_completion
+    m.tokens_total += t.tokens_total
+    m.duration_ms += t.duration_ms
+
+    push_event(mut m, "turn", "${scope}: ${t.steps} steps, ${t.tool_calls} tools", 1u64)
+    if t.denials > 0u64 {
+        push_event(mut m, "deny", "${t.denials} blocked by deny rules", t.denials)
+    }
+    if t.hook_blocks > 0u64 {
+        push_event(mut m, "hook", "${t.hook_blocks} blocked by pre_tool hook", t.hook_blocks)
+    }
+    if t.stop_failures > 0u64 {
+        push_event(mut m, "stop", "${t.stop_failures} failed checks, ${t.stop_retries} retries", t.stop_failures)
+    }
+}
+
+pub fn persist_turn_metrics(t: TurnStats, scope: str) needs { std.sys.Fs } {
+    let m = load_metrics()
+    metrics_record_turn(mut m, t, scope)
+    save_metrics(m)
+}
+
+// Result classifiers shared by both loops.
+pub fn result_is_error(res: str) -> bool {
+    res.starts_with("error:")
+}
+
+pub fn result_is_denial(res: str) -> bool {
+    res.contains("deny_tools") || res.contains("deny_commands")
+}
+
+pub fn result_is_hook_block(res: str) -> bool {
+    res.contains("blocked by pre_tool hook")
+}
+
+fn format_duration(ms: u64) -> str {
+    if ms >= 10_000u64 {
+        let s = ms / 1000u64
+        "${s}s"
+    } else {
+        "${ms}ms"
+    }
+}
+
+pub fn format_stats(m: Metrics) -> str {
+    let out = ""
+    out.push("FLM stats — .flm/metrics.json\n")
+    out.push("\n")
+    out.push("Runs\n")
+    out.push("  agent runs: ${m.agent_runs}   TUI turns: ${m.tui_turns}\n")
+    out.push("  model steps: ${m.steps}   total time: ${format_duration(m.duration_ms)}\n")
+    out.push("\n")
+    out.push("Tools\n")
+    out.push("  calls: ${m.tool_calls}   errors: ${m.tool_errors}\n")
+    out.push("  deny rules: ${m.denials}   pre-hook blocks: ${m.hook_blocks}\n")
+    out.push("\n")
+    out.push("Stop checks\n")
+    out.push("  runs: ${m.stop_checks}   failures: ${m.stop_failures}   retries: ${m.stop_retries}\n")
+    out.push("\n")
+    out.push("Tokens\n")
+    out.push("  prompt: ${m.tokens_prompt}   completion: ${m.tokens_completion}   total: ${m.tokens_total}\n")
+    if m.recent.len() > 0u64 {
+        out.push("\n")
+        out.push("Recent events\n")
+        let shown: u64 = if m.recent.len() > 10u64 { 10u64 } else { m.recent.len() }
+        let start = m.recent.len() - shown
+        let i: u64 = 0u64
+        while i < shown {
+            let ev = m.recent[start + i]
+            out.push("  - [${ev.kind}] ${ev.detail}\n")
+            i += 1u64
+        }
+    }
+    out
+}
+
+// Resolves the optional JSONL file sink for std.Log. FLM_LOG enables the
+// default .flm/logs/flm.jsonl path; FLM_LOG_FILE (or a path-like FLM_LOG)
+// overrides it. Empty/off/disabled yields None so default runs create no logs.
+pub fn log_path_from_values(flag: str, file: str) -> Option<str> {
+    let explicit = file.trim()
+    if explicit.len() > 0u64 {
+        return .Some(explicit.clone())
+    }
+    let f = flag.trim()
+    let on = f == "1" || f == "true" || f == "yes" || f == "on"
+    if on {
+        return .Some(".flm/logs/flm.jsonl")
+    }
+    if f.len() > 0u64 && (f.contains("/") || f.ends_with(".jsonl")) {
+        return .Some(f.clone())
+    }
+    .None
+}
+
+pub fn resolve_log_path() -> Option<str> needs { std.sys.Env } {
+    log_path_from_values(std.sys.Env.var("FLM_LOG") ?? "", std.sys.Env.var("FLM_LOG_FILE") ?? "")
+}

@@ -37,6 +37,22 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
+- **Observabilidad, `flm doctor` y evals con router stub** (`telemetry.blood`, `doctor.blood`,
+  `evals/`, `agent.blood`, `tui_app.blood`, `main.blood`, `package.blood`):
+  - métricas acumuladas de cada corrida de `flm agent` y cada turno TUI en
+    `.flm/metrics.json` (runs/turnos, pasos, tools/errores, denies, bloqueos de hooks,
+    stop checks/fallos/reintentos, tokens y duración) con trail acotado de 20 eventos;
+    `flm stats` imprime el resumen;
+  - `flm doctor`: chequeo offline de `blood`/`clang`/`lld`/`git`, config activa, API key
+    (solo presencia), `.flm/`, sesiones, overlay y métricas; exit 1 solo por config/key;
+  - logs estructurados con la facade `std.Log` y el paquete first-party `log`: sink JSONL
+    opt-in mediante `FLM_LOG=1` (`.flm/logs/flm.jsonl`, rotación ~1 MB/3 backups) o
+    `FLM_LOG_FILE=<ruta>`; por defecto se usa `std.Log.Null` y no se crea archivo;
+  - suite de **evals** (`evals/run.sh` + `evals/run.mjs` + `evals/lib/stub.mjs`) contra el
+    binario real con stub OpenAI-compatible secuencial y escenarios `read-file`, `write-file`,
+    `deny-command` (deny en `yolo`) y `stop-retry`; workflow manual
+    `.github/workflows/evals.yml` (`workflow_dispatch`);
+  - 6 tests offline nuevos (87 en total), `blood lint` en 0.
 - **Hooks deterministas, deny rules y check de fin de turno** (`hooks.blood` nuevo,
   `config.blood`, `agent.blood`, `tui_app.blood`):
   - `permissions.deny_tools` (nombres exactos, `*` o listas `a|b,c`) y

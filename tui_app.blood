@@ -3615,7 +3615,7 @@ priv fn drain_cancel(jobs: std.sync.Channel<Job>) -> bool {
     cancel
 }
 
-priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, jobs: std.sync.Channel<Job>, sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) -> () needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, jobs: std.sync.Channel<Job>, sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) -> () needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys, std.Log } {
     let model = if job.model.len() > 0 { job.model.clone() } else { cfg.defaultModel.clone() }
     let started_ns: u64 = std.perf.now_ns()
     let total_tokens: u64 = 0u64
@@ -3634,8 +3634,24 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     let step: u64 = 0
     let stop_attempts: u64 = 0
     let done = false
+    let ts = TurnStats {
+        steps: 0u64,
+        tool_calls: 0u64,
+        tool_errors: 0u64,
+        denials: 0u64,
+        hook_blocks: 0u64,
+        stop_checks: 0u64,
+        stop_failures: 0u64,
+        stop_retries: 0u64,
+        tokens_prompt: 0u64,
+        tokens_completion: 0u64,
+        tokens_total: 0u64,
+        duration_ms: 0u64,
+    }
+    std.Log.info("tui turn start mode=${mode_name(mode)} model=${model}")
     while !done && step < max_steps {
         step += 1
+        ts.steps += 1u64
         bound_context(mut history)
         let attempt: Result<CompletionOutcome, FlmError> = try {
             .Ok(stream_complete_cancel(
@@ -3672,6 +3688,9 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                             }
                             .None => {}
                         }
+                        match u.prompt_tokens { .Some(v) => { ts.tokens_prompt += v }, .None => {} }
+                        match u.completion_tokens { .Some(v) => { ts.tokens_completion += v }, .None => {} }
+                        match u.total_tokens { .Some(v) => { ts.tokens_total += v }, .None => {} }
                     }
                     .None => {}
                 }
@@ -3681,10 +3700,15 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                     let check_started_ns: u64 = std.perf.now_ns()
                     emit(sink, waker, TuiMsg.ToolStarted { name: "stop_check", arguments: "" })
                     let report = run_stop_hooks(cfg)
+                    ts.stop_checks += report.ran
+                    if report.failed {
+                        ts.stop_failures += 1u64
+                    }
                     let check_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), check_started_ns) / 1_000_000u64
                     emit(sink, waker, TuiMsg.ToolFinished { detail: report.text.clone(), elapsed_ms: check_ms, diff: "" })
                     if stop_retry(stop_attempts, stop_max_retries(cfg), report.failed) {
                         stop_attempts += 1u64
+                        ts.stop_retries += 1u64
                         history.push(ChatMessage { role: "user", content: text_content(stop_feedback(report)), tool_calls: .None, tool_call_id: .None })
                     } else {
                         let elapsed_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
@@ -3773,6 +3797,16 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                         } else {
                             dispatch_with_hooks(cfg, name, args, policy)
                         }
+                        ts.tool_calls += 1u64
+                        if result_is_error(res) {
+                            ts.tool_errors += 1u64
+                        }
+                        if result_is_denial(res) {
+                            ts.denials += 1u64
+                        }
+                        if result_is_hook_block(res) {
+                            ts.hook_blocks += 1u64
+                        }
                         let tool_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), tool_started_ns) / 1_000_000u64
                         let tool_content = if call.function.name == "read_image" && res.starts_with("image:") {
                             if !supports_vision(model) {
@@ -3797,6 +3831,9 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     if !done {
         emit(sink, waker, TuiMsg.TurnError { detail: "límite de pasos alcanzado (${max_steps}); pedí continuar para seguir" })
     }
+    ts.duration_ms = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
+    persist_turn_metrics(ts, "tui")
+    std.Log.info("tui turn end steps=${ts.steps} tools=${ts.tool_calls} errors=${ts.tool_errors} tokens=${total_tokens}")
 }
 
 priv fn list_models(cfg: Config, key: str, sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) -> () needs { http.Client, terminal.TermWakeSys } {
@@ -3831,7 +3868,7 @@ priv fn ticker_loop(sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) needs { 
     }
 }
 
-priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, cfg: Config, key: str, session_id: str, initial_history: Vec<ChatMessage>) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+priv fn worker_loop(jobs: std.sync.Channel<Job>, rx_sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker, cfg: Config, key: str, session_id: str, initial_history: Vec<ChatMessage>) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys, std.Log } {
     let history = initial_history.clone()
     let running = true
     while running {
@@ -3874,7 +3911,7 @@ priv fn short_cwd(path: str) -> str {
     if name.len() > 0 { "~/…/${name}" } else { "/" }
 }
 
-pub fn run_tui(initial_mode: Option<AgentMode>, resume: Option<SessionData>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
+pub fn run_tui(initial_mode: Option<AgentMode>, resume: Option<SessionData>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.Log, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
     let cfg = load_config()?
     let key = load_api_key(cfg)?
     let mode: AgentMode = initial_mode ?? config_mode(cfg)

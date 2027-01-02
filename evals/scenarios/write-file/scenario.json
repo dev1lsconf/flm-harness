@@ -1,0 +1,9 @@
+{
+  "prompt": "creá created.txt con el contenido indicado",
+  "max_steps": 4,
+  "write": true,
+  "responses": [
+    { "type": "tool_calls", "calls": [ { "name": "write_file", "arguments": { "path": "created.txt", "content": "escrito-por-eval-2027" } } ] },
+    { "type": "final", "content": "EVAL_WRITE_OK" }
+  ]
+}

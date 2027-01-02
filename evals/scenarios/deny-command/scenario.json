@@ -1,0 +1,15 @@
+{
+  "prompt": "ejecutá el comando para crear el marker",
+  "max_steps": 4,
+  "mode": "yolo",
+  "config": {
+    "permissions": {
+      "deny_tools": [],
+      "deny_commands": ["touch DENIED_MARKER"]
+    }
+  },
+  "responses": [
+    { "type": "tool_calls", "calls": [ { "name": "run_command", "arguments": { "command": "touch DENIED_MARKER" } } ] },
+    { "type": "final", "content": "EVAL_DENY_OK" }
+  ]
+}

@@ -7,7 +7,7 @@ priv fn out(text: str) needs { std.sys.Stdio } fails { FlmError } {
 }
 
 priv fn usage() needs { std.sys.Stdio } fails { FlmError } {
-    out("FLM — Fast · Lean · Minimal\n\nflm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui [--mode M]                  alias de la TUI; M = plan|build|auto|yolo\n  models                          lista modelos del router configurado\n  chat [--model M] [--stream] <text>   chat completion vía router OpenAI-compatible\n  agent [--model M] [--mode M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop vía router OpenAI-compatible\n")?
+    out("FLM — Fast · Lean · Minimal\n\nflm [command]\n\ncommands:\n  (sin comando)                   abre la TUI (Menu · Chat · Models)\n  tui [--mode M]                  alias de la TUI; M = plan|build|auto|yolo\n  models                          lista modelos del router configurado\n  chat [--model M] [--stream] <text>   chat completion vía router OpenAI-compatible\n  agent [--model M] [--mode M] [--write] [--shell] [--max-steps N] <text>\n                                  tool-calling agent loop vía router OpenAI-compatible\n  stats                           métricas acumuladas de sesiones (.flm/metrics.json)\n  doctor                          chequeo offline de toolchain, config y API key\n  help                            muestra esta ayuda\n\nlogging:\n  FLM_LOG=1                       escribe logs JSONL en .flm/logs/flm.jsonl\n  FLM_LOG_FILE=<ruta>             ruta alternativa del archivo de log\n")?
 }
 
 priv fn parse_mode_flag(start: u64) -> Result<Option<AgentMode>, str> needs { std.sys.Env } {
@@ -116,7 +116,7 @@ fn cmd_chat() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client 
     }
 }
 
-fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, http.Client } fails { FlmError } {
+fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.Log, http.Client } fails { FlmError } {
     let cfg = load_config()?
     let model = cfg.defaultModel.clone()
     let max_steps: u64 = 8u64
@@ -180,7 +180,7 @@ fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Pro
     0
 }
 
-fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.Log, http.Client, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { FlmError } {
     let raw_cmd = std.sys.Env.arg(0) ?? ""
     let cmd = if raw_cmd == "--continue" || raw_cmd == "--resume" || raw_cmd.starts_with("--resume=") { "" } else { raw_cmd }
     let (continue_last, resume_id) = parse_resume_args()
@@ -217,6 +217,16 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
             run_tui(mode, resume_data)?
         }
         "models" => cmd_models()?
+        "stats" => {
+            let metrics = load_metrics()
+            out(format_stats(metrics))?
+            0u8
+        }
+        "doctor" => {
+            let (report, hard) = doctor_report()
+            out(report)?
+            if hard { 1u8 } else { 0u8 }
+        }
         "chat" => cmd_chat()?
         "agent" => cmd_agent()?
         "help" | "--help" | "-h" => { usage()?; 2 }
@@ -231,6 +241,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
 pub fn main() -> u8 {
     provide {
         std.sys.Host,
+        std.Log.Null,
         std.tasks.PoolTasks,
         std.os.Libc,
         std.os.ExitCleanup,
@@ -250,10 +261,39 @@ pub fn main() -> u8 {
             max_retry_after_ms: 5_000u64
         }))
     } {
-        try { run()? } catch {
-            e => {
-                std.sys.Stdio.eprintln("flm: $e")
-                1
+        let log_path = resolve_log_path()
+        match log_path {
+            .None => {
+                try { run()? } catch {
+                    e => {
+                        std.sys.Stdio.eprintln("flm: $e")
+                        1u8
+                    }
+                }
+            }
+            .Some(path) => {
+                let file_cfg = log.File.Config {
+                    path: path,
+                    min_level: .Info,
+                    mode: 384u32,
+                    max_bytes: 1_000_000u64,
+                    keep: 3u8,
+                    create_parent_dir: true,
+                }
+                try {
+                    provide { log.File(file_cfg) } {
+                        run()?
+                    }
+                } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("flm: no se pudo abrir el archivo de log; continúo sin él")
+                        1u8
+                    }
+                    e => {
+                        std.sys.Stdio.eprintln("flm: $e")
+                        1u8
+                    }
+                }
             }
         }
     }

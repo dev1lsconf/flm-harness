@@ -1,0 +1,119 @@
+namespace flm_harness
+
+test "telemetry classifies tool result strings" {
+    assert result_is_error("error: nope")
+    assert !result_is_error("wrote 3 bytes to a.txt")
+    assert result_is_denial("error: tool 'run_command' is denied by permissions.deny_tools in config")
+    assert result_is_denial("error: command blocked by permissions.deny_commands rule 'sudo'")
+    assert !result_is_denial("error: disk full")
+    assert result_is_hook_block("error: blocked by pre_tool hook (run_command):\nboom")
+    assert !result_is_hook_block("error: command blocked by permissions.deny_commands")
+}
+
+test "telemetry resolves the optional log sink path" {
+    assert log_path_from_values("", "").is_none()
+    assert log_path_from_values("off", "").is_none()
+    let d = log_path_from_values("1", "") ?? ""
+    assert d == ".flm/logs/flm.jsonl"
+    let t = log_path_from_values("true", "") ?? ""
+    assert t == ".flm/logs/flm.jsonl"
+    let f = log_path_from_values("", "/tmp/custom.jsonl") ?? ""
+    assert f == "/tmp/custom.jsonl"
+    let p = log_path_from_values("custom.jsonl", "") ?? ""
+    assert p == "custom.jsonl"
+}
+
+test "telemetry accumulates one turn into metrics and formats stats" {
+    let m = empty_metrics()
+    let turn = TurnStats {
+        steps: 3u64,
+        tool_calls: 2u64,
+        tool_errors: 1u64,
+        denials: 1u64,
+        hook_blocks: 0u64,
+        stop_checks: 2u64,
+        stop_failures: 1u64,
+        stop_retries: 1u64,
+        tokens_prompt: 10u64,
+        tokens_completion: 5u64,
+        tokens_total: 15u64,
+        duration_ms: 1200u64,
+    }
+    metrics_record_turn(mut m, turn, "agent")
+    assert m.agent_runs == 1u64
+    assert m.tui_turns == 0u64
+    assert m.steps == 3u64
+    assert m.tool_calls == 2u64
+    assert m.tool_errors == 1u64
+    assert m.denials == 1u64
+    assert m.stop_checks == 2u64
+    assert m.stop_failures == 1u64
+    assert m.stop_retries == 1u64
+    assert m.tokens_total == 15u64
+    assert m.duration_ms == 1200u64
+    assert m.recent.len() >= 3u64
+    let report = format_stats(m)
+    assert report.contains("agent runs: 1")
+    assert report.contains("deny rules: 1")
+    assert report.contains("prompt: 10")
+}
+
+test "telemetry caps the recent event trail at 20 entries" {
+    let m = empty_metrics()
+    let i: u64 = 0u64
+    while i < 10u64 {
+        let turn = TurnStats {
+            steps: 1u64,
+            tool_calls: 1u64,
+            tool_errors: 0u64,
+            denials: 1u64,
+            hook_blocks: 1u64,
+            stop_checks: 1u64,
+            stop_failures: 1u64,
+            stop_retries: 0u64,
+            tokens_prompt: 0u64,
+            tokens_completion: 0u64,
+            tokens_total: 0u64,
+            duration_ms: 1u64,
+        }
+        metrics_record_turn(mut m, turn, "tui")
+        i += 1u64
+    }
+    assert m.tui_turns == 10u64
+    assert m.recent.len() == 20u64
+}
+
+test "telemetry persists and reloads metrics on MemFs" {
+    provide { std.sys.MemFs } {
+        let turn = TurnStats {
+            steps: 4u64,
+            tool_calls: 7u64,
+            tool_errors: 0u64,
+            denials: 0u64,
+            hook_blocks: 0u64,
+            stop_checks: 1u64,
+            stop_failures: 0u64,
+            stop_retries: 0u64,
+            tokens_prompt: 100u64,
+            tokens_completion: 40u64,
+            tokens_total: 140u64,
+            duration_ms: 250u64,
+        }
+        persist_turn_metrics(turn, "tui")
+        let loaded = load_metrics()
+        assert loaded.tui_turns == 1u64
+        assert loaded.steps == 4u64
+        assert loaded.tool_calls == 7u64
+        assert loaded.tokens_total == 140u64
+        assert loaded.stop_checks == 1u64
+        assert loaded.recent.len() >= 1u64
+    }
+}
+
+test "telemetry load falls back to empty when the file is missing" {
+    provide { std.sys.MemFs } {
+        let m = load_metrics()
+        assert m.agent_runs == 0u64
+        assert m.recent.len() == 0u64
+    }
+}

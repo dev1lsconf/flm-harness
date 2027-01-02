@@ -1,0 +1,20 @@
+{
+  "prompt": "terminá la tarea",
+  "max_steps": 6,
+  "config": {
+    "hooks": {
+      "stop_max_retries": 2,
+      "stop": [
+        {
+          "name": "flaky-check",
+          "command": "if [ -f check-pass ]; then echo CHECK_OK; exit 0; else echo CHECK_FAIL_FIRST; touch check-pass; exit 1; fi",
+          "timeout_secs": 10
+        }
+      ]
+    }
+  },
+  "responses": [
+    { "type": "final", "content": "EVAL_FIRST_FINAL" },
+    { "type": "final", "content": "EVAL_RETRY_FINAL" }
+  ]
+}

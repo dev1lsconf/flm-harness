@@ -1,0 +1,104 @@
+namespace flm_harness
+
+// Offline environment/config diagnostics. Toolchain probes are advisory
+// (a prebuilt flm does not need clang); missing config/API key are hard fails.
+
+fn first_nonempty_line(text: str) -> str {
+    let trimmed = text.trim()
+    if trimmed.len() == 0u64 {
+        return ""
+    }
+    match index_of_str(trimmed, "\n") {
+        .Some(i) => trimmed[0..i].trim().clone(),
+        .None => trimmed.clone(),
+    }
+}
+
+fn doctor_tool_line(label: str, probe: str, hint: str) -> str needs { std.sys.Process } {
+    let r = run_hook_shell(probe, 10u64, "", "")
+    if r.ok {
+        let detail = first_nonempty_line(r.output)
+        if detail.len() > 0u64 {
+            return "  ✓ ${label}: ${detail}\n"
+        }
+        return "  ✓ ${label}: disponible\n"
+    }
+    "  ! ${label}: no encontrado (${hint})\n"
+}
+
+pub fn doctor_report() -> (str, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let out = ""
+    out.push("FLM doctor\n")
+    out.push("\n")
+    out.push("Toolchain\n")
+    out.push(doctor_tool_line("blood", "blood --version | head -1", "instalá Blood 0.0.28 o exportá ~/.blood/bin en PATH"))
+    out.push(doctor_tool_line("clang", "clang --version | head -1", "clang 16+ para compilar flm desde Blood"))
+    out.push(doctor_tool_line("lld", "ld.lld --version | head -1", "lld/ld.lld para el link nativo"))
+    out.push(doctor_tool_line("git", "git --version", "git para las tools git_* y el workflow"))
+    out.push("\n")
+
+    let hard = false
+    out.push("Configuración\n")
+    let path: str = config_path() ?? "config.json"
+    let cfg_result: Result<Config, FlmError> = try {
+        .Ok(load_config()?)
+    } catch {
+        e => .Err(e)
+    }
+    match cfg_result {
+        .Err(e) => {
+            hard = true
+            out.push("  ✗ config: no se pudo leer/parsear ${path}: ${e}\n")
+            out.push("    revisá JSON y campos requeridos (provider/baseURL/envVar/defaultModel).\n")
+        }
+        .Ok(c) => {
+            let hook_count: u64 = match c.hooks {
+                .Some(h) => h.pre_tool.len() + h.post_tool.len() + h.stop.len(),
+                .None => 0u64,
+            }
+            out.push("  ✓ config: ${path}\n")
+            out.push("    model=${c.defaultModel} mode=${mode_name(config_mode(c))} hooks=${hook_count}\n")
+            let key_result: Result<str, FlmError> = try {
+                .Ok(load_api_key(c)?)
+            } catch {
+                e => .Err(e)
+            }
+            match key_result {
+                .Ok(_) => {
+                    out.push("  ✓ api key: configurada (variable de entorno o ~/.config/flm-harness/api-key)\n")
+                }
+                .Err(e) => {
+                    hard = true
+                    out.push("  ✗ api key: ${e}\n")
+                }
+            }
+        }
+    }
+    out.push("\n")
+
+    out.push("Workspace\n")
+    let flm_dir = std.sys.Fs.exists(".flm") ?? false
+    if flm_dir {
+        let sessions: Vec<std.sys.DirEntry> = std.sys.Fs.list(".flm/sessions") ?? []
+        out.push("  ✓ .flm/: ${sessions.len()} sesiones guardadas\n")
+    } else {
+        out.push("  ! .flm/: aún no existe (se crea al guardar sesiones, todo o métricas)\n")
+    }
+    let has_metrics = std.sys.Fs.exists(metrics_file()) ?? false
+    if has_metrics {
+        let m = load_metrics()
+        let runs = m.agent_runs + m.tui_turns
+        out.push("  ✓ métricas: ${runs} corridas acumuladas en ${metrics_file()}\n")
+    } else {
+        out.push("  · métricas: sin datos todavía (${metrics_file()})\n")
+    }
+    let has_overlay = std.sys.Fs.exists(".flm/config.json") ?? false
+    if has_overlay {
+        out.push("  ✓ overlay de proyecto: .flm/config.json\n")
+    }
+    let has_logs = std.sys.Fs.exists(".flm/logs/flm.jsonl") ?? false
+    if has_logs {
+        out.push("  ✓ logs: .flm/logs/flm.jsonl (FLM_LOG)\n")
+    }
+    (out, hard)
+}

@@ -1,6 +1,22 @@
 namespace flm_harness
 
-pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: ToolPolicy, prompt: str, mode: AgentMode) -> str needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { FlmError } {
+pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: ToolPolicy, prompt: str, mode: AgentMode) -> str needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log } fails { FlmError } {
+    let started_ns: u64 = std.perf.now_ns()
+    let ts = TurnStats {
+        steps: 0u64,
+        tool_calls: 0u64,
+        tool_errors: 0u64,
+        denials: 0u64,
+        hook_blocks: 0u64,
+        stop_checks: 0u64,
+        stop_failures: 0u64,
+        stop_retries: 0u64,
+        tokens_prompt: 0u64,
+        tokens_completion: 0u64,
+        tokens_total: 0u64,
+        duration_ms: 0u64,
+    }
+    std.Log.info("flm agent start model=${model} mode=${mode_name(mode)}")
     let messages: Vec<ChatMessage> = []
     messages.push(ChatMessage { role: "system", content: text_content(build_system_prompt(mode)), tool_calls: .None, tool_call_id: .None })
     messages.push(ChatMessage { role: "user", content: text_content(prompt), tool_calls: .None, tool_call_id: .None })
@@ -10,17 +26,32 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
     let done = false
     while !done && step < max_steps {
         step += 1
+        ts.steps += 1u64
         bound_context(mut messages)
         let out = complete(cfg, key, model.clone(), messages.clone(), .Some(tool_specs_for_mode(mode)), .None)?
+        match out.usage {
+            .Some(u) => {
+                match u.prompt_tokens { .Some(v) => { ts.tokens_prompt += v }, .None => {} }
+                match u.completion_tokens { .Some(v) => { ts.tokens_completion += v }, .None => {} }
+                match u.total_tokens { .Some(v) => { ts.tokens_total += v }, .None => {} }
+            }
+            .None => {}
+        }
         let text = out.content
         let calls = out.tool_calls
         if calls.len() == 0 {
             let report = run_stop_hooks(cfg)
+            ts.stop_checks += report.ran
+            if report.failed {
+                ts.stop_failures += 1u64
+            }
             if report.ran > 0u64 {
                 std.sys.Stdio.eprintln("stop check: ran=${report.ran} failed=${report.failed}")
+                std.Log.warn("stop check failed=${report.failed} ran=${report.ran}")
             }
             if stop_retry(stop_attempts, stop_max_retries(cfg), report.failed) {
                 stop_attempts += 1u64
+                ts.stop_retries += 1u64
                 let assistant_content: str = if text.len() > 0u64 { text_content(text) } else { none_content() }
                 messages.push(ChatMessage { role: "assistant", content: assistant_content, tool_calls: .None, tool_call_id: .None })
                 messages.push(ChatMessage { role: "user", content: text_content(stop_feedback(report)), tool_calls: .None, tool_call_id: .None })
@@ -38,11 +69,28 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
                 } else {
                     dispatch_with_hooks(cfg, call.function.name, call.function.arguments, policy)
                 }
+                ts.tool_calls += 1u64
+                if result_is_error(result) {
+                    ts.tool_errors += 1u64
+                }
+                if result_is_denial(result) {
+                    ts.denials += 1u64
+                    std.Log.warn("denied tool call: ${call.function.name}")
+                }
+                if result_is_hook_block(result) {
+                    ts.hook_blocks += 1u64
+                    std.Log.warn("pre_tool hook blocked: ${call.function.name}")
+                }
                 std.sys.Stdio.eprintln("-> ${preview(result)}")
                 messages.push(ChatMessage { role: "tool", content: text_content(result), tool_calls: .None, tool_call_id: .Some(call.id.clone()) })
             }
         }
     }
-    if !done { answer = "max steps reached without a final answer" }
+    if !done {
+        answer = "max steps reached without a final answer"
+    }
+    ts.duration_ms = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
+    persist_turn_metrics(ts, "agent")
+    std.Log.info("flm agent done steps=${ts.steps} tools=${ts.tool_calls} errors=${ts.tool_errors}")
     answer
 }

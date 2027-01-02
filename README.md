@@ -84,7 +84,15 @@ flm --mode plan                              # TUI en modo plan
 flm models                                   # listar modelos
 flm chat --stream "explica este repo"        # chat por CLI
 flm agent --mode build --write "agrega tests" # agente con tools
+flm stats                                    # métricas acumuladas (.flm/metrics.json)
+flm doctor                                   # chequeo offline de entorno y config
+FLM_LOG=1 flm agent "..."                    # logs JSONL en .flm/logs/flm.jsonl
 ```
+
+Cada turno de `agent`/TUI registra métricas (pasos, tools, tokens, denies, stop checks) en
+`.flm/metrics.json`; `flm stats` las resume y `flm doctor` verifica toolchain, config y API key.
+Los evals end-to-end con router stub viven en [`evals/`](evals/) (`./evals/run.sh`); ver
+[`docs/GUIDE.md`](docs/GUIDE.md) §11.
 
 ## TUI
 

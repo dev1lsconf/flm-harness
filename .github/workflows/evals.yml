@@ -1,0 +1,40 @@
+name: Evals
+
+# Manual end-to-end eval harness: builds the real flm binary and runs the
+# scripted OpenAI-compatible stub scenarios in evals/. Triggered on demand
+# (Actions → Evals → Run workflow) so it does not add time to every push.
+on:
+  workflow_dispatch:
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    env:
+      BLOOD_VERSION: "0.0.28"
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Cache Blood toolchain
+        id: cache-blood
+        uses: actions/cache@v5
+        with:
+          path: ~/.blood
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}
+
+      - name: Install Blood
+        if: steps.cache-blood.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL https://blood-lang.dev/install.sh | bash -s -- --version "${BLOOD_VERSION}"
+
+      - name: Add Blood to PATH
+        run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build flm
+        run: blood build -o flm
+
+      - name: Run eval scenarios
+        run: ./evals/run.sh

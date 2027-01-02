@@ -67,6 +67,8 @@ Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 | `mode.blood` | `AgentMode { Plan, Build, Auto, Yolo }`: parseo/ciclo, policy, reglas de aprobación, prompts y `tool_specs_for_mode`. |
 | `context.blood` | Bounding/poda del historial de mensajes (`bound_context`) y recorte de outputs grandes. |
 | `session.blood` | Persistencia de sesiones en `.flm/sessions/`, puntero `latest` y resume (`--continue`/`--resume`). |
+| `telemetry.blood` | Métricas acumuladas `.flm/metrics.json`, eventos recientes, clasificación de resultados y path de logs. |
+| `doctor.blood` | Chequeo offline de toolchain/config/key/workspace para `flm doctor`. |
 | `syntax.blood` | Syntax highlight liviano por línea para `json`, `ts`/`js`, `py` y `sh`. |
 | `agent.blood` | Loop headless usado por `flm agent` (prompt/specs según modo, hooks y stop checks). |
 | `tui_app.blood` | Estado TUI, modos, reducer, renderer markdown, panel/aprobación, layout, worker y ticker. |
@@ -519,8 +521,73 @@ blood build -o flm
 | Worker no compila por servicio | Un `fork` no puede usar servicios no-shareable (p. ej. `std.sys.Env`); usar `std.sys.command("sh")` u otro patrón. |
 | TLS con CA interna falla | Verificar trust bundle (CA del router presente) y que `tls.Unaudited` esté en `provide`. |
 | Modelos colgados en loading | El ticker requiere `std.sys.Clock` en `needs` de `run_tui` y `main.run`. |
+| No aparece `.flm/logs/flm.jsonl` | Los logs de archivo son opt-in: ejecutar con `FLM_LOG=1` (o `FLM_LOG_FILE=ruta`); por defecto `std.Log` usa el sink nulo. |
+| `flm doctor` reporta toolchain ausente | Es solo aviso para binarios precompilados; para compilar/testear exportar `~/.blood/bin` y clang/lld (sección 3). |
 
-## 11. Referencias internas
+## 11. Observabilidad, métricas, doctor y evals
+
+### Métricas (`telemetry.blood`)
+
+Cada corrida de `flm agent` y cada turno de la TUI acumula contadores en
+`.flm/metrics.json` (escritura atómica, patrón de `todo.json`): `agent_runs`/`tui_turns`,
+`steps`, `tool_calls`/`tool_errors`, `denials`, `hook_blocks`, `stop_checks`/`stop_failures`/
+`stop_retries`, tokens (`tokens_prompt`/`completion`/`total`) y `duration_ms`; `recent`
+conserva los últimos 20 eventos compactos. El documento es local (`.flm/` está ignorado por
+git) y si se corrompe se trata como vacío.
+
+- `flm stats` imprime el resumen actual.
+- La clasificación de resultados (`result_is_error`/`result_is_denial`/`result_is_hook_block`)
+  y la acumulación (`metrics_record_turn`) son funciones puras cubiertas por
+  `telemetry_tests.blood`; la persistencia se testea sobre `std.sys.MemFs`.
+
+### Doctor (`doctor.blood`)
+
+`flm doctor` hace un chequeo **offline** e imprime una lista `✓/!/✗`:
+
+- toolchain: `blood`, `clang`, `lld`/`ld.lld`, `git` (solo avisos si faltan; un `flm` precompilado no necesita clang);
+- configuración activa (`config_path` + parse, modo/modelo/hooks) y presencia de API key (nunca imprime su valor);
+- workspace `.flm/`, número de sesiones, overlay `.flm/config.json`, métricas y logs.
+
+Sale con código `1` solo si la config no se puede parsear o falta la API key.
+
+### Logs estructurados (`std.Log` + paquete first-party `log`)
+
+El código instrumentado usa la facade `std.Log` (`info`/`warn`) en puntos de orquestación
+(inicio/fin de turno, denies, bloqueos de hooks, stop checks). Por defecto el provide raíz usa
+`std.Log.Null`: no se crea ningún archivo y el comportamiento es idéntico. Con `FLM_LOG=1`
+—o `FLM_LOG_FILE=<ruta>`— `main.blood` compone una capa `log.File` (JSONL append, rotación a
+~1 MB con 3 backups) que escribe en `.flm/logs/flm.jsonl`; cada línea es JSON con
+`ts`/`level`/`kind`/`msg`. La capa se construye de forma anidada sobre `std.Log.Null` (mismo
+patrón que los tests del paquete `log`) y un error al abrir el archivo avisa por stderr sin
+impedir que `flm` arranque.
+
+### Evals con router stub (`evals/`)
+
+Además de los tests unitarios con `http.Client.Stub` (rutas estáticas), `evals/` ejecuta
+escenarios **end-to-end contra el binario real** con un router OpenAI-compatible scripted:
+
+```sh
+blood build -o flm
+./evals/run.sh                 # todos los escenarios
+./evals/run.sh read-file       # uno o varios por nombre
+KEEP_EVAL=1 ./evals/run.sh     # conserva workspaces/logs temporales
+```
+
+- `evals/lib/stub.mjs`: servidor Node que responde un **script secuencial** de respuestas
+  (`final` o `tool_calls`) y vuelca cada request del agente a un JSONL.
+- `evals/run.mjs` (+ `run.sh`): por cada `evals/scenarios/<name>/` crea un workspace y un
+  `FLM_CONFIG` aislados, levanta el stub en un puerto libre, corre `./flm agent` y ejecuta el
+  `check.sh` del escenario con `$WORK`, `$REQUESTS`, `$OUT`, `$ERR`.
+- Cada escenario es `scenario.json` (`prompt`, `max_steps`, `mode`/`write`/`shell`,
+  `config` con hooks/permissions, y `responses`), una carpeta `workspace/` semilla y
+  `check.sh` con aserciones (`grep`, `test`, conteo de requests). Los incluidos:
+  `read-file`, `write-file`, `deny-command` (deny en modo `yolo`) y `stop-retry`
+  (hook que falla la primera vez y fuerza un segundo request).
+- Requiere Node ≥ 18 y bash. El workflow manual
+  [`.github/workflows/evals.yml`](../.github/workflows/evals.yml) (`workflow_dispatch`)
+  instala Blood, compila `flm` y corre la misma suite.
+
+## 12. Referencias internas
 
 - [`README.md`](../README.md) — overview y quick start.
 - [`docs/BRAND.md`](BRAND.md) — marca FLM (Fast, Lean, Minimal), lockup, paleta y microcopy.

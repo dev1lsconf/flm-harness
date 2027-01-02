@@ -1,0 +1,8 @@
+{
+  "prompt": "leé hello.txt y decime el código",
+  "max_steps": 4,
+  "responses": [
+    { "type": "tool_calls", "calls": [ { "name": "read_file", "arguments": { "path": "hello.txt" } } ] },
+    { "type": "final", "content": "EVAL_READ_OK" }
+  ]
+}
