@@ -1,6 +1,6 @@
 # Contribuir a flm-harness
 
-Gracias por sumar. El proyecto es pre-alpha y sigue el toolchain Blood 0.0.28; la calidad y los
+Gracias por sumar. El proyecto es pre-alpha y sigue el toolchain Blood 0.0.30; la calidad y los
 tests son obligatorios en cada cambio.
 
 ## Antes de empezar

@@ -80,8 +80,8 @@ Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 
 ## 3. Toolchain y build
 
-- Blood **0.0.28** fijado (`package.blood`, `package.lock`); es pre-alpha y no hay compatibilidad
-  hacia atrás.
+- Blood **0.0.30**; `package.lock` fija los paquetes first-party en `refs/tags/v0.0.30` y CI
+  instala esa versión (`BLOOD_VERSION`). Es pre-alpha y no hay compatibilidad hacia atrás.
 - Clang 16+ y `lld` requeridos para native build; `blood`, `clang` y `lld` deben estar en `PATH`
   (añade el toolchain de Blood si hace falta):
 
