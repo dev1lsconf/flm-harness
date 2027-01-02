@@ -31,7 +31,7 @@ pub fn doctor_report() -> (str, bool) needs { std.sys.Env, std.sys.Fs, std.sys.P
     out.push("FLM doctor\n")
     out.push("\n")
     out.push("Toolchain\n")
-    out.push(doctor_tool_line("blood", "blood --version | head -1", "instalá Blood 0.0.28 o exportá ~/.blood/bin en PATH"))
+    out.push(doctor_tool_line("blood", "blood --version | head -1", "instalá Blood 0.0.30 o exportá ~/.blood/bin en PATH"))
     out.push(doctor_tool_line("clang", "clang --version | head -1", "clang 16+ para compilar flm desde Blood"))
     out.push(doctor_tool_line("lld", "ld.lld --version | head -1", "lld/ld.lld para el link nativo"))
     out.push(doctor_tool_line("git", "git --version", "git para las tools git_* y el workflow"))

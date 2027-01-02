@@ -10,7 +10,7 @@ jobs:
   evals:
     runs-on: ubuntu-latest
     env:
-      BLOOD_VERSION: "0.0.28"
+      BLOOD_VERSION: "0.0.30"
     steps:
       - uses: actions/checkout@v6
 

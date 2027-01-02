@@ -192,6 +192,11 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Changed
 
+- **Toolchain Blood 0.0.28 → 0.0.30** (rama `chore/blood-0.0.30`): `blood pkg update` mueve
+  `package.lock` a los paquetes `refs/tags/v0.0.30` (commit `c28f0905`); los rewrites automáticos
+  `to-0.0.29`/`to-0.0.30` no modifican el código. Verificado con Blood 0.0.30: `blood check` ok,
+  92/92 tests, `blood lint` 0 findings, build y los 5 evals verdes. CI (`.github/workflows/ci.yml`,
+  `evals.yml`), README, CONTRIBUTING, GUIDE y el hint de `flm doctor` actualizados a 0.0.30.
 - **Transición intro → Home** (`intro.blood`, `home_layout.blood`, `tui_app.blood`): el lockup y la
   tagline permanecen en su posición centrada (no suben al converger) y el menú queda anclado al
   borde inferior; se eliminaron el divisor acento rojo, el divisor inferior y la línea de keycaps

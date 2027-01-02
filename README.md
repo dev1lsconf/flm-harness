@@ -20,7 +20,7 @@
 
 ### Requisitos
 
-- [Blood 0.0.28](https://blood-lang.org) (`blood` en `PATH`)
+- [Blood 0.0.30](https://blood-lang.org) (`blood` en `PATH`)
 - `clang` 16+ y `lld` en `PATH`
 
 ```sh
