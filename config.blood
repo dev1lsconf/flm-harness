@@ -1,6 +1,40 @@
 namespace flm_harness
 
 @derive(std.Json, Eq, Show)
+pub struct PermissionsConfig {
+    deny_tools: Vec<str> = []
+    deny_commands: Vec<str> = []
+}
+
+@derive(std.Json, Eq, Show)
+pub struct HookRule {
+    matcher: str = "*"
+    command: str
+    timeout_secs: u64 = 60
+}
+
+@derive(std.Json, Eq, Show)
+pub struct StopHook {
+    name: str = ""
+    command: str
+    timeout_secs: u64 = 300
+}
+
+@derive(std.Json, Eq, Show)
+pub struct HooksConfig {
+    pre_tool: Vec<HookRule> = []
+    post_tool: Vec<HookRule> = []
+    stop: Vec<StopHook> = []
+    stop_max_retries: u64 = 2
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ProjectSettings {
+    permissions: Option<PermissionsConfig> = .None
+    hooks: Option<HooksConfig> = .None
+}
+
+@derive(std.Json, Eq, Show)
 pub struct Config {
     provider: str
     name: str
@@ -9,6 +43,8 @@ pub struct Config {
     envVar: str
     defaultModel: str
     mode: Option<str> = .None
+    permissions: Option<PermissionsConfig> = .None
+    hooks: Option<HooksConfig> = .None
 }
 
 pub fn config_mode(cfg: Config) -> AgentMode {
@@ -47,7 +83,10 @@ pub fn load_config() -> Config needs { std.sys.Env, std.sys.Fs } fails { FlmErro
     try {
         let path = config_path()?
         let text = std.sys.Fs.read_text(path)?
-        parse_config(text)?
+        let cfg = parse_config(text)?
+        let overlay = load_project_settings()
+        apply_project_settings(mut cfg, overlay)
+        cfg
     } catch {
         std.sys.IoError { path, .. } => fail FlmError.Io { detail: "config: $path" }
         std.Malformed { at } => fail FlmError.MalformedConfig { at }

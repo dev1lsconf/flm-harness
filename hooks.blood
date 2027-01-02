@@ -1,0 +1,370 @@
+namespace flm_harness
+
+// Deterministic harness guardrails (roadmap #5): declarative deny rules,
+// pre/post tool hooks and end-of-turn "stop" checks. None of this is controlled
+// by the model: the harness evaluates config and executes the commands.
+
+pub fn project_settings_file() -> str {
+    ".flm/config.json"
+}
+
+pub fn load_project_settings() -> ProjectSettings needs { std.sys.Fs } {
+    let text: str = std.sys.Fs.read_text(project_settings_file()) ?? ""
+    let empty = ProjectSettings { permissions: .None, hooks: .None }
+    if text.trim().len() == 0u64 {
+        return empty
+    }
+    let decoded: Option<ProjectSettings> = try {
+        .Some(std.json.decode<ProjectSettings>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    match decoded {
+        .Some(settings) => settings
+        .None => empty
+    }
+}
+
+fn merge_str_vec(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in a {
+        out.push(x.clone())
+    }
+    for x in b {
+        out.push(x.clone())
+    }
+    out
+}
+
+fn merge_permissions(a: PermissionsConfig, b: PermissionsConfig) -> PermissionsConfig {
+    PermissionsConfig {
+        deny_tools: merge_str_vec(a.deny_tools, b.deny_tools),
+        deny_commands: merge_str_vec(a.deny_commands, b.deny_commands),
+    }
+}
+
+fn merge_hook_rules(a: Vec<HookRule>, b: Vec<HookRule>) -> Vec<HookRule> {
+    let out: Vec<HookRule> = []
+    for x in a {
+        out.push(x.clone())
+    }
+    for x in b {
+        out.push(x.clone())
+    }
+    out
+}
+
+fn merge_stop_hooks(a: Vec<StopHook>, b: Vec<StopHook>) -> Vec<StopHook> {
+    let out: Vec<StopHook> = []
+    for x in a {
+        out.push(x.clone())
+    }
+    for x in b {
+        out.push(x.clone())
+    }
+    out
+}
+
+fn merge_hooks(a: HooksConfig, b: HooksConfig) -> HooksConfig {
+    HooksConfig {
+        pre_tool: merge_hook_rules(a.pre_tool, b.pre_tool),
+        post_tool: merge_hook_rules(a.post_tool, b.post_tool),
+        stop: merge_stop_hooks(a.stop, b.stop),
+        stop_max_retries: b.stop_max_retries,
+    }
+}
+
+// Project overlay (.flm/config.json) extends the loaded base config: deny lists
+// and hook arrays are concatenated (base first, project after). A present
+// `hooks` section takes stop_max_retries from the overlay.
+pub fn apply_project_settings(mut cfg: Config, settings: ProjectSettings) {
+    match settings.permissions {
+        .None => {}
+        .Some(over) => {
+            let base = match cfg.permissions {
+                .Some(p) => p,
+                .None => PermissionsConfig { deny_tools: [], deny_commands: [] },
+            }
+            cfg.permissions = .Some(merge_permissions(base, over))
+        }
+    }
+    match settings.hooks {
+        .None => {}
+        .Some(over) => {
+            let base = match cfg.hooks {
+                .Some(h) => h,
+                .None => HooksConfig { pre_tool: [], post_tool: [], stop: [], stop_max_retries: 2u64 },
+            }
+            cfg.hooks = .Some(merge_hooks(base, over))
+        }
+    }
+}
+
+// Matches "*" (any tool), an exact name, or a "name|other,third" list.
+pub fn hook_matches(matcher: str, tool: str) -> bool {
+    let m = matcher.trim()
+    if m.len() == 0u64 || m == "*" {
+        return true
+    }
+    for pipe in m.split("|") {
+        for piece in pipe.split(",") {
+            if piece.trim() == tool {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn segment_starts(segment: str, rule: str) -> bool {
+    segment.len() >= rule.len() && segment.starts_with(rule)
+}
+
+// Prefix match against the whole command and against each shell segment
+// separated by ; | & or a newline, so chained commands cannot hide a deny rule.
+pub fn command_denied(command: str, rule: str) -> bool {
+    let r = rule.trim()
+    if r.len() == 0u64 {
+        return false
+    }
+    if segment_starts(command.trim(), r) {
+        return true
+    }
+    let normalized = command.replace(";", "\n").replace("|", "\n").replace("&", "\n")
+    for piece in normalized.split("\n") {
+        if segment_starts(piece.trim(), r) {
+            return true
+        }
+    }
+    false
+}
+
+// Pure deny evaluation: tool names plus shell command prefixes. Returns the
+// model-facing denial reason, or None when the call is allowed by deny rules.
+pub fn deny_gate(cfg: Config, tool: str, arguments: str) -> Option<str> {
+    let perms = match cfg.permissions {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    for rule in perms.deny_tools {
+        if hook_matches(rule, tool) {
+            return .Some("error: tool '${tool}' is denied by permissions.deny_tools in config; it was not executed")
+        }
+    }
+    if tool == "run_command" {
+        let sh = std.json.decode<ShellArgs>(arguments) ?? ShellArgs { command: "" }
+        if sh.command.len() > 0u64 {
+            for rule in perms.deny_commands {
+                if command_denied(sh.command, rule) {
+                    return .Some("error: command blocked by permissions.deny_commands rule '${rule.trim()}': ${preview(sh.command)}")
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn hook_clip(text: str) -> str {
+    let limit: u64 = 8_000u64
+    if text.len() > limit {
+        let cut = text.floor_char_boundary(limit)
+        "${text[0..cut]}\n[hook output truncated at ${cut} bytes]"
+    } else {
+        text
+    }
+}
+
+fn hook_args_context(arguments: str) -> str {
+    let limit: u64 = 4_000u64
+    if arguments.len() > limit {
+        let cut = arguments.floor_char_boundary(limit)
+        arguments[0..cut].clone()
+    } else {
+        arguments
+    }
+}
+
+pub struct HookRun {
+    ok: bool
+    timed_out: bool
+    output: str
+}
+
+fn classify_hook_output(output: std.sys.Output, timeout_secs: u64) -> HookRun {
+    let (code_ok, timed_out) = match output.status {
+        .Code { code } => (code == 0, code == 124 || code == 137),
+        _ => (false, false),
+    }
+    let body = ""
+    if output.stdout.len() > 0u64 {
+        body.push(hook_clip(output.stdout))
+    }
+    if output.stderr.len() > 0u64 {
+        if body.len() > 0u64 {
+            body.push("\n")
+        }
+        body.push(hook_clip(output.stderr))
+    }
+    if timed_out {
+        body = "hook timed out after ${timeout_secs}s\n${body}"
+    }
+    HookRun { ok: code_ok && !timed_out, timed_out, output: body }
+}
+
+// Runs `sh -c <command>` under the same timeout wrapper as run_command.
+// For tool hooks, $1 is the tool name and $2 the (capped) JSON arguments.
+pub fn run_hook_shell(command: str, timeout_secs: u64, context_tool: str, context_args: str) -> HookRun needs { std.sys.Process } {
+    let timed = std.sys.command("timeout")
+    timed.args.push("--signal=KILL")
+    timed.args.push("${timeout_secs}s")
+    timed.args.push("sh")
+    timed.args.push("-c")
+    timed.args.push(command.clone())
+    timed.args.push("flm-hook")
+    if context_tool.len() > 0u64 {
+        timed.args.push(context_tool.clone())
+        timed.args.push(context_args.clone())
+    }
+    let got: Result<std.sys.Output, str> = try {
+        .Ok(std.sys.Process.run(timed)?)
+    } catch {
+        std.sys.Nonzero { output } => .Ok(output)
+        std.sys.IoError { .. } => .Err("no-timeout")
+    }
+    match got {
+        .Ok(output) => classify_hook_output(output, timeout_secs),
+        .Err(_) => {
+            let direct = std.sys.command("sh")
+            direct.args.push("-c")
+            direct.args.push(command.clone())
+            direct.args.push("flm-hook")
+            if context_tool.len() > 0u64 {
+                direct.args.push(context_tool.clone())
+                direct.args.push(context_args.clone())
+            }
+            let fallback: Result<std.sys.Output, str> = try {
+                .Ok(std.sys.Process.run(direct)?)
+            } catch {
+                std.sys.Nonzero { output } => .Ok(output)
+                std.sys.IoError { path, .. } => .Err("could not run hook: $path")
+            }
+            match fallback {
+                .Ok(output) => classify_hook_output(output, timeout_secs),
+                .Err(msg) => HookRun { ok: false, timed_out: false, output: msg },
+            }
+        }
+    }
+}
+
+// Deny rules first, then matching pre_tool hooks. A failing hook blocks the
+// tool and its output becomes the model-facing error.
+pub fn tool_gate(cfg: Config, tool: str, arguments: str) -> Option<str> needs { std.sys.Process } {
+    match deny_gate(cfg, tool, arguments) {
+        .Some(reason) => return .Some(reason),
+        .None => {}
+    }
+    let hooks = match cfg.hooks {
+        .Some(h) => h,
+        .None => return .None,
+    }
+    for rule in hooks.pre_tool {
+        if hook_matches(rule.matcher, tool) {
+            let secs = if rule.timeout_secs == 0u64 { 60u64 } else { rule.timeout_secs }
+            let run = run_hook_shell(rule.command, secs, tool, hook_args_context(arguments))
+            if !run.ok {
+                return .Some("error: blocked by pre_tool hook (${rule.matcher}):\n${hook_clip(run.output)}")
+            }
+        }
+    }
+    .None
+}
+
+// Runs matching post_tool hooks. Failures are appended to the tool result so
+// the model can react; successful hooks stay silent.
+pub fn post_hooks_note(cfg: Config, tool: str, arguments: str) -> str needs { std.sys.Process } {
+    let hooks = match cfg.hooks {
+        .Some(h) => h,
+        .None => return "",
+    }
+    let notes = ""
+    for rule in hooks.post_tool {
+        if hook_matches(rule.matcher, tool) {
+            let secs = if rule.timeout_secs == 0u64 { 60u64 } else { rule.timeout_secs }
+            let run = run_hook_shell(rule.command, secs, tool, hook_args_context(arguments))
+            if !run.ok {
+                notes.push("\n[post_tool hook (${rule.matcher}) failed]\n")
+                notes.push(hook_clip(run.output))
+            }
+        }
+    }
+    notes
+}
+
+// Single execution choke used by both the headless loop and the TUI:
+// deny/pre hooks -> existing dispatch_tool -> post hooks note.
+pub fn dispatch_with_hooks(cfg: Config, name: str, arguments: str, policy: ToolPolicy) -> str needs { std.sys.Fs, std.sys.Process, http.Client } {
+    match tool_gate(cfg, name, arguments) {
+        .Some(blocked) => blocked,
+        .None => {
+            let result = dispatch_tool(name, arguments, policy)
+            let note = post_hooks_note(cfg, name, arguments)
+            if note.len() > 0u64 {
+                "${result}\n${note}"
+            } else {
+                result
+            }
+        }
+    }
+}
+
+pub struct StopReport {
+    ran: u64
+    failed: bool
+    text: str
+}
+
+pub fn stop_max_retries(cfg: Config) -> u64 {
+    match cfg.hooks {
+        .Some(h) => h.stop_max_retries,
+        .None => 2u64,
+    }
+}
+
+pub fn run_stop_hooks(cfg: Config) -> StopReport needs { std.sys.Process } {
+    let hooks = match cfg.hooks {
+        .Some(h) => h,
+        .None => return StopReport { ran: 0u64, failed: false, text: "" },
+    }
+    if hooks.stop.len() == 0u64 {
+        return StopReport { ran: 0u64, failed: false, text: "" }
+    }
+    let ran: u64 = 0u64
+    let failed = false
+    let body = ""
+    for hook in hooks.stop {
+        ran += 1u64
+        let secs = if hook.timeout_secs == 0u64 { 300u64 } else { hook.timeout_secs }
+        let run = run_hook_shell(hook.command, secs, "", "")
+        let label = if hook.name.trim().len() > 0u64 { hook.name.trim().clone() } else { hook.command.clone() }
+        body.push("$ ${label}\n")
+        if run.output.len() > 0u64 {
+            body.push(hook_clip(run.output))
+            body.push("\n")
+        }
+        if run.ok {
+            body.push("ok\n")
+        } else {
+            failed = true
+            body.push("FAILED (non-zero exit or timeout)\n")
+        }
+    }
+    StopReport { ran, failed, text: body }
+}
+
+pub fn stop_retry(attempt: u64, max_retries: u64, failed: bool) -> bool {
+    failed && attempt < max_retries
+}
+
+pub fn stop_feedback(report: StopReport) -> str {
+    "End-of-turn verification (stop hook) FAILED. Do not finish yet: fix the reported problems, then run the same checks again until they pass.\n\nCheck output:\n${report.text}"
+}

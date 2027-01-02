@@ -63,9 +63,12 @@ Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 | `config.blood` | `Config` desde `config.json` (incluye `mode` opcional), `config_mode`, `load_api_key`. |
 | `router.blood` | Cliente HTTP compatible con OpenAI (`models`, `complete`, `stream_complete`/`stream_complete_cancel`, `usage`). |
 | `tools.blood` | Schemas y dispatch de herramientas; `ToolPolicy { write, shell }`. |
+| `hooks.blood` | Deny rules declarativas, hooks `pre_tool`/`post_tool`/`stop`, overlay `.flm/config.json` y `dispatch_with_hooks`. |
 | `mode.blood` | `AgentMode { Plan, Build, Auto, Yolo }`: parseo/ciclo, policy, reglas de aprobación, prompts y `tool_specs_for_mode`. |
-| `syntax.blood` | Syntax highlight liviano por línea para `json`, `ts`/`js`, `py` y `sh`/`bash`. |
-| `agent.blood` | Loop headless usado por `flm agent` (prompt/specs según modo). |
+| `context.blood` | Bounding/poda del historial de mensajes (`bound_context`) y recorte de outputs grandes. |
+| `session.blood` | Persistencia de sesiones en `.flm/sessions/`, puntero `latest` y resume (`--continue`/`--resume`). |
+| `syntax.blood` | Syntax highlight liviano por línea para `json`, `ts`/`js`, `py` y `sh`. |
+| `agent.blood` | Loop headless usado por `flm agent` (prompt/specs según modo, hooks y stop checks). |
 | `tui_app.blood` | Estado TUI, modos, reducer, renderer markdown, panel/aprobación, layout, worker y ticker. |
 | `ascii_logo.blood` | Lockup braille FLM: geometría wordmark, gota halftone/dither, look modes, hash y paleta. |
 | `home_layout.blood` | Layout compartido Home/intro: `home_layout(rows, art_h, big)` (logo centrado, tagline, `MENU` abajo y `top_gap`). |
@@ -116,6 +119,10 @@ puede usar `FLM_NO_INTRO=1` o `script`/tmux.
 2. `~/.config/flm-harness/config.json`.
 3. `./config.json` (copia del repo).
 
+Además, si existe `.flm/config.json` en el directorio de trabajo, sus secciones
+`permissions`/`hooks` se mergean como overlay de proyecto (ver más abajo). Los campos
+`baseURL`/`envVar`/`mode` y el resto salen del archivo principal.
+
 Campos:
 
 - `baseURL`: base del router, p. ej. `https://api.example.com/v1`.
@@ -125,6 +132,54 @@ Campos:
 - `mode`: modo inicial opcional (`plan`/`build`/`auto`/`yolo`, default `build`); `--mode` en CLI lo
   sobreescribe por sesión.
 - `provider`, `name`: metadatos.
+
+#### Hooks, deny rules y overlay de proyecto
+
+Además de los campos anteriores, la config acepta dos objetos opcionales (si no están, el
+comportamiento es el de siempre):
+
+```json
+{
+  "permissions": {
+    "deny_tools": ["run_command", "web_fetch"],
+    "deny_commands": ["sudo", "git push --force", "rm -rf /"]
+  },
+  "hooks": {
+    "pre_tool":  [{ "matcher": "run_command|write_file", "command": "scripts/pre.sh \"$1\"", "timeout_secs": 60 }],
+    "post_tool": [{ "matcher": "*", "command": "scripts/post.sh \"$1\"" }],
+    "stop":      [{ "name": "blood", "command": "blood check && blood test", "timeout_secs": 300 }],
+    "stop_max_retries": 2
+  }
+}
+```
+
+- `permissions.deny_tools`: nombres de tool bloqueados. Cada regla es `*`, un nombre exacto o
+  una lista separada por `|`/`,` (`run_command|write_file`).
+- `permissions.deny_commands`: prefijos para `run_command`. La coincidencia se evalúa sobre el
+  comando completo y sobre cada segmento separado por `;`, `|`, `&` o saltos de línea, así que
+  `echo x; sudo …` también bloquea. Es intencionalmente fail-closed: el prefijo `rm` cubre `rmdir`.
+- `hooks.pre_tool`: se ejecuta antes de la tool cuyo nombre coincida. Si termina con código
+  distinto de 0 (o timeout), la tool **no se ejecuta** y su stdout/stderr se devuelve al modelo
+  como error legible.
+- `hooks.post_tool`: se ejecuta después; si falla, su salida se anexa como nota al resultado de
+  la tool para que el modelo reaccione.
+- `hooks.stop`: comandos de verificación al final de cada turno (sin tool calls pendientes). Si
+  alguno falla, el harness **no cierra el turno**: agrega un mensaje `user` con la salida y una
+  instrucción de corrección y vuelve a invocar al modelo, hasta `stop_max_retries` (por defecto 2).
+  En la TUI cada stop hook se ve como una tarjeta `⚙ StopCheck`; en `flm agent` el resultado se
+  imprime por stderr (`stop check: ran=N failed=bool`).
+- Contexto de tool: los hooks `pre_tool`/`post_tool` reciben `$1` = nombre de la tool y `$2` =
+  argumentos JSON (recortados a 4000 bytes). Los stop hooks no reciben contexto.
+- Los comandos se ejecutan con `sh -c` bajo `timeout --signal=KILL <n>s` (fallback a `sh` directo
+  si `timeout` no existe); la salida se recorta a 8 KB.
+
+**Overlay de proyecto `.flm/config.json`**: además del archivo de config activo, `flm` lee
+`.flm/config.json` en el directorio de trabajo y mezcla únicamente `permissions` y `hooks`. Los
+arrays (`deny_tools`, `deny_commands`, `pre_tool`, `post_tool`, `stop`) se **concatenan** base →
+proyecto; `stop_max_retries` toma el valor del overlay cuando la sección `hooks` existe. Un overlay
+ausente o mal formado se ignora. Como `.flm/` está en `.gitignore`, es configuración local de la
+máquina (útil para rutas de toolchain como `PATH` de clang); las reglas compartidas por el equipo
+van en el `config.json` base o en la documentación del repo.
 
 ### API key
 
@@ -165,6 +220,8 @@ Errores de config/key salen por `FlmError` con mensaje legible y exit code 1.
     resultados como rol `tool`.
 - Límite de pasos: el worker de la TUI usa 24 iteraciones por turno y emite `TurnError` al
   alcanzarlo (sugiere continuar); `flm agent` usa 8 por defecto, ajustables con `--max-steps N`.
+  Los reintentos del stop hook consumen iteraciones del mismo loop y están acotados por
+  `hooks.stop_max_retries` (2 por defecto).
 
 ### Uso de tokens
 
@@ -377,6 +434,14 @@ Modos (`mode.blood`, default `build`, `--mode`/`config.json` lo sobreescriben po
   con `yolo` nada pide aprobación. En headless (`flm agent`) no hay UI interactiva: `plan` fuerza
   solo lectura, `build` respeta `--write`/`--shell`, `auto` habilita write y `yolo` ambas.
 - Si una tool está denegada, el resultado devuelto al modelo explica el motivo; no se ejecuta.
+- **Deny rules y hooks** (`hooks.blood`): además de la policy por modo, `permissions.deny_tools`
+  y `permissions.deny_commands` bloquean de forma determinista **antes** de cualquier aprobación,
+  incluso en `yolo`; el matching de comandos es por prefijo y por segmento de shell (cubre cadenas
+  con `;`, `&&`, `||`, `|` y saltos de línea). Los hooks `pre_tool`/`post_tool`/`stop` ejecutan
+  comandos definidos por la persona operadora en la config (nunca por el modelo), con timeout y
+  salida recortada; los stop hooks realimentan los fallos de verificación al modelo en vez de dejar
+  terminar un turno en rojo. Estas reglas son defense-in-depth: no reemplazan el sandbox ni el
+  confinamiento de rutas/SSRF existente.
 - No hay eval de strings de usuario en shell fuera de `run_command`; el binario no abre red más
   allá de los endpoints configurados.
 

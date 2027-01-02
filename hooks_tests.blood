@@ -1,0 +1,156 @@
+namespace flm_harness
+
+fn hooks_minimal_config_json() -> str {
+    r#"{"provider":"p","name":"n","baseURL":"https://api.example.com/v1","modelsAPI":"https://api.example.com/v1/models","envVar":"K","defaultModel":"m"}"#
+}
+
+test "hooks config decodes permissions, rules and defaults" {
+    let text = r#"{"provider":"p","name":"n","baseURL":"https://api.example.com/v1","modelsAPI":"https://api.example.com/v1/models","envVar":"K","defaultModel":"m","permissions":{"deny_tools":["run_command"],"deny_commands":["sudo","git push --force"]},"hooks":{"pre_tool":[{"matcher":"run_command","command":"true","timeout_secs":5}],"post_tool":[{"command":"echo hi"}],"stop":[{"name":"tests","command":"blood test","timeout_secs":120}],"stop_max_retries":3}}"#
+    let cfg = parse_config(text)?
+    let perms = match cfg.permissions {
+        .Some(p) => p,
+        .None => PermissionsConfig { deny_tools: [], deny_commands: [] },
+    }
+    assert perms.deny_tools.len() == 1u64
+    assert perms.deny_commands.len() == 2u64
+    let hooks = match cfg.hooks {
+        .Some(h) => h,
+        .None => HooksConfig { pre_tool: [], post_tool: [], stop: [], stop_max_retries: 2u64 },
+    }
+    assert hooks.pre_tool.len() == 1u64
+    assert hooks.pre_tool[0].matcher == "run_command"
+    assert hooks.pre_tool[0].timeout_secs == 5u64
+    assert hooks.post_tool.len() == 1u64
+    assert hooks.post_tool[0].matcher == "*"
+    assert hooks.stop.len() == 1u64
+    assert hooks.stop[0].name == "tests"
+    assert hooks.stop[0].timeout_secs == 120u64
+    assert hooks.stop_max_retries == 3u64
+}
+
+test "hooks absent in old config default to empty and allow all" {
+    let cfg = parse_config(hooks_minimal_config_json())?
+    assert cfg.permissions.is_none()
+    assert cfg.hooks.is_none()
+    assert stop_max_retries(cfg) == 2u64
+    assert deny_gate(cfg, "run_command", r#"{"command":"echo hi"}"#).is_none()
+    assert hook_matches("*", "anything")
+}
+
+test "hook matcher handles star exact and lists" {
+    assert hook_matches("*", "read_file")
+    assert hook_matches("run_command", "run_command")
+    assert !hook_matches("write_file", "run_command")
+    assert hook_matches("run_command|write_file", "write_file")
+    assert hook_matches("read_file, list_dir", "list_dir")
+    assert !hook_matches("read", "read_file")
+    assert hook_matches("  ", "read_file")
+}
+
+test "deny commands use prefixes across shell segments" {
+    assert command_denied("sudo rm -rf /", "sudo")
+    assert command_denied("echo ok && sudo reboot", "sudo")
+    assert command_denied("echo a; rm -rf /", "rm -rf /")
+    assert command_denied("git push --force origin main", "git push --force")
+    // Prefix matching is fail-closed: "rm" also covers "rmdir".
+    assert command_denied("rmdir tmp", "rm")
+    assert !command_denied("git status", "sudo")
+    assert !command_denied("ls -la", "rm")
+    assert !command_denied("ls", "   ")
+}
+
+test "deny_gate blocks configured tools and shell prefixes" {
+    let tool_cfg = parse_config(r#"{"provider":"p","name":"n","baseURL":"https://x/v1","modelsAPI":"https://x/models","envVar":"K","defaultModel":"m","permissions":{"deny_tools":["web_fetch"],"deny_commands":[]}}"#)?
+    match deny_gate(tool_cfg, "web_fetch", "{}") {
+        .None => assert false
+        .Some(msg) => assert msg.contains("deny_tools")
+    }
+    assert deny_gate(tool_cfg, "read_file", "{}").is_none()
+
+    let shell_cfg = parse_config(r#"{"provider":"p","name":"n","baseURL":"https://x/v1","modelsAPI":"https://x/models","envVar":"K","defaultModel":"m","permissions":{"deny_tools":[],"deny_commands":["sudo"]}}"#)?
+    match deny_gate(shell_cfg, "run_command", r#"{"command":"sudo ls"}"#) {
+        .None => assert false
+        .Some(msg) => assert msg.contains("deny_commands")
+    }
+    assert deny_gate(shell_cfg, "run_command", r#"{"command":"ls -la"}"#).is_none()
+    assert deny_gate(shell_cfg, "write_file", "{}").is_none()
+}
+
+test "project settings merge concatenates permissions and hook arrays" {
+    let base = parse_config(hooks_minimal_config_json())?
+    let settings = ProjectSettings {
+        permissions: .Some(PermissionsConfig { deny_tools: ["write_file"], deny_commands: ["rm -rf /"] }),
+        hooks: .Some(HooksConfig { pre_tool: [], post_tool: [], stop: [StopHook { name: "check", command: "blood check", timeout_secs: 120u64 }], stop_max_retries: 1u64 }),
+    }
+    apply_project_settings(mut base, settings)
+    let perms = match base.permissions {
+        .Some(p) => p,
+        .None => PermissionsConfig { deny_tools: [], deny_commands: [] },
+    }
+    assert perms.deny_tools.len() == 1u64
+    assert perms.deny_commands.len() == 1u64
+    let hooks = match base.hooks {
+        .Some(h) => h,
+        .None => HooksConfig { pre_tool: [], post_tool: [], stop: [], stop_max_retries: 2u64 },
+    }
+    assert hooks.stop.len() == 1u64
+    assert hooks.stop[0].command == "blood check"
+    assert hooks.stop_max_retries == 1u64
+
+    let more = ProjectSettings {
+        permissions: .Some(PermissionsConfig { deny_tools: ["todo"], deny_commands: [] }),
+        hooks: .Some(HooksConfig { pre_tool: [HookRule { matcher: "run_command", command: "true", timeout_secs: 60u64 }], post_tool: [], stop: [], stop_max_retries: 2u64 }),
+    }
+    apply_project_settings(mut base, more)
+    let perms2 = match base.permissions {
+        .Some(p) => p,
+        .None => PermissionsConfig { deny_tools: [], deny_commands: [] },
+    }
+    assert perms2.deny_tools.len() == 2u64
+    assert perms2.deny_tools[0] == "write_file"
+    assert perms2.deny_tools[1] == "todo"
+    let hooks2 = match base.hooks {
+        .Some(h) => h,
+        .None => HooksConfig { pre_tool: [], post_tool: [], stop: [], stop_max_retries: 2u64 },
+    }
+    assert hooks2.stop.len() == 1u64
+    assert hooks2.pre_tool.len() == 1u64
+}
+
+test "stop retry policy and feedback carry the report" {
+    assert stop_retry(0u64, 2u64, true)
+    assert stop_retry(1u64, 2u64, true)
+    assert !stop_retry(2u64, 2u64, true)
+    assert !stop_retry(0u64, 2u64, false)
+    let report = StopReport { ran: 1u64, failed: true, text: "boom detail" }
+    let feedback = stop_feedback(report)
+    assert feedback.contains("boom detail")
+    assert feedback.contains("FAILED")
+}
+
+test "run_stop_hooks without configured hooks reports nothing" {
+    provide { std.sys.Process.Test } {
+        let cfg = parse_config(hooks_minimal_config_json())?
+        let report = run_stop_hooks(cfg)
+        assert report.ran == 0u64
+        assert !report.failed
+    }
+}
+
+test "dispatch_with_hooks denies before touching the filesystem and passes through otherwise" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let denied_cfg = parse_config(r#"{"provider":"p","name":"n","baseURL":"https://x/v1","modelsAPI":"https://x/models","envVar":"K","defaultModel":"m","permissions":{"deny_tools":["write_file"],"deny_commands":[]}}"#)?
+        let blocked = dispatch_with_hooks(denied_cfg, "write_file", r#"{"path":"secret.txt","content":"x"}"#, allow)
+        assert blocked.starts_with("error:")
+        assert blocked.contains("deny_tools")
+        let read_back = dispatch_tool("read_file", r#"{"path":"secret.txt"}"#, allow)
+        assert read_back.starts_with("error:")
+
+        let plain_cfg = parse_config(hooks_minimal_config_json())?
+        let wrote = dispatch_with_hooks(plain_cfg, "write_file", r#"{"path":"note.txt","content":"hola"}"#, allow)
+        assert wrote.starts_with("wrote")
+        let read = dispatch_with_hooks(plain_cfg, "read_file", r#"{"path":"note.txt"}"#, allow)
+        assert read == "hola"
+    }
+}

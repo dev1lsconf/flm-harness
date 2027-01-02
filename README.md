@@ -13,6 +13,7 @@
 - **Modos**: `plan` (solo lectura), `build` (aprueba escrituras/shell), `auto` (auto-aprueba escrituras), `yolo` (auto-aprueba todo). Cambio con `shift+tab`, `/mode` o `--mode`.
 - **TUI enfocada**: markdown, diff coloreado, panel lateral de archivos, historial, autocompletado de comandos y estado de contexto/modelo.
 - **Router OpenAI-compatible**: streaming SSE, catálogo de modelos y trazabilidad (`X-Routed-Via`, `X-Request-Id`).
+- **Guardrails deterministas**: deny rules de tools/comandos y hooks `pre_tool`/`post_tool`/`stop`; los stop hooks (p. ej. `blood test`) realimentan sus errores al modelo y el turno continúa hasta que pasan.
 
 ## Inicio rápido
 
@@ -53,6 +54,27 @@ Binario nativo (~3.6 MB), sin dependencias de runtime.
 
 - API key: variable indicada por `envVar` (ej. `ROUTER_API_KEY`) o `~/.config/flm-harness/api-key` (`0600`).
 - `mode` opcional: `plan` | `build` | `auto` | `yolo` (`build` por defecto).
+- `permissions` opcional: `{ "deny_tools": [...], "deny_commands": [...] }`; los comandos se comparan por prefijo en cada segmento de shell (`;`, `|`, `&`, saltos de línea).
+- `hooks` opcional: `pre_tool`/`post_tool` con `{ "matcher", "command", "timeout_secs" }` y `stop` con `{ "name", "command", "timeout_secs" }`, más `stop_max_retries` (2). Los stop hooks corren al final del turno; si fallan, su salida se realimenta al modelo y el turno continúa.
+- Overlay de proyecto: `.flm/config.json` (ignorado por git) con solo `permissions`/`hooks`; sus arrays se concatenan con los de la config activa.
+
+Ejemplo de hooks/deny:
+
+```json
+{
+  "permissions": { "deny_commands": ["sudo", "git push --force"] },
+  "hooks": {
+    "pre_tool": [
+      { "matcher": "run_command", "command": "scripts/policy.sh \"$1\" \"$2\"" }
+    ],
+    "stop": [
+      { "name": "tests", "command": "blood check && blood test", "timeout_secs": 300 }
+    ]
+  }
+}
+```
+
+Los hooks de tool reciben `$1` = nombre de la tool y `$2` = argumentos JSON.
 
 ## Uso
 
@@ -92,7 +114,10 @@ main.blood        CLI y wiring
 config.blood      config + API key
 router.blood      cliente OpenAI-compatible (SSE)
 tools.blood       tools locales + policy
+hooks.blood       deny rules y hooks pre/post-tool y stop
 mode.blood        modos y reglas de aprobación
+context.blood     bounding y poda del historial
+session.blood     persistencia y resume de sesiones
 agent.blood       loop headless (`flm agent`)
 tui_app.blood     estado, render y worker de la TUI
 syntax.blood      resaltado simple de código

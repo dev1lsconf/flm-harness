@@ -37,6 +37,24 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
+- **Hooks deterministas, deny rules y check de fin de turno** (`hooks.blood` nuevo,
+  `config.blood`, `agent.blood`, `tui_app.blood`):
+  - `permissions.deny_tools` (nombres exactos, `*` o listas `a|b,c`) y
+    `permissions.deny_commands` (prefijos sobre el comando completo y sobre cada segmento
+    separado por `;`, `|`, `&` o saltos de línea, para cubrir comandos encadenados); el bloqueo
+    es determinista y anterior a cualquier aprobación, incluso en `yolo`.
+  - Hooks `pre_tool`/`post_tool` con `matcher` por tool y `timeout_secs`: un `pre_tool` que falla
+    bloquea la ejecución y devuelve su salida al modelo; los fallos `post_tool` se anexan como nota
+    al resultado. El contexto de la tool viaja como `$1` (nombre) y `$2` (argumentos JSON recortados).
+  - **Stop hooks** (`hooks.stop`, p. ej. `blood check`/`blood test`) al final de cada turno: si
+    fallan, el harness realimenta stdout/stderr al modelo como mensaje `user` y reintenta sin cerrar
+    el turno hasta `stop_max_retries` (2 por defecto); en la TUI se muestran como tarjetas
+    `⚙ StopCheck` y la respuesta previa queda como burbuja propia.
+  - Overlay de proyecto `.flm/config.json` (solo `permissions`/`hooks`) que se mergea con la config
+    activa: los arrays se concatenan base → proyecto; el archivo se ignora por git (`.flm/`).
+  - Sin `hooks`/`permissions` configurados el comportamiento es idéntico al anterior. 9 tests
+    nuevos (81 en total), `blood lint` en 0 y validación E2E con stub router (reintento de stop,
+    deny en `yolo`, bloqueo por `pre_tool`) y humo TUI en tmux.
 - **Set ampliado de herramientas** (`tools.blood`, de 4 a 18 tools): además de `read_file`,
   `list_dir`, `write_file` y `run_command`, el agente dispone de `edit_file`, `apply_patch`
   (transaccional), `search_files` (`rg`/`grep`), `web_fetch`, `web_search`, `http_request`

@@ -310,9 +310,17 @@ pub fn update(mut s: TuiState, move msg: TuiMsg) -> tui.Action {
             s.last_ms = .Some(elapsed_ms)
             s.last_tokens = tokens
             let meta = turn_meta(routed_via, elapsed_ms, tokens)
-            let n = s.transcript.len()
-            if meta.len() > 0u64 && n > 0u64 && s.transcript[n - 1u64].role == "assistant" {
-                s.transcript[n - 1u64].meta = meta
+            if meta.len() > 0u64 {
+                let total = s.transcript.len()
+                let back: u64 = 0u64
+                while back < total {
+                    let idx = total - 1u64 - back
+                    if s.transcript[idx].role == "assistant" {
+                        s.transcript[idx].meta = meta
+                        break
+                    }
+                    back += 1u64
+                }
             }
             s.status = if served_model.len() > 0 { "ready" } else { "ready" }
             s.scroll = 0u64
@@ -1069,6 +1077,9 @@ priv fn format_tool_call(name: str, arguments: str) -> str {
     }
     if name == "apply_patch" {
         return "Patch"
+    }
+    if name == "stop_check" {
+        return "StopCheck"
     }
     if name == "blood_check" || name == "blood_test" || name == "blood_build" {
         return name.clone()
@@ -2311,7 +2322,7 @@ priv fn tool_icon(tool: str) -> str {
         "⇡"
     } else if tool == "apply_patch" {
         "▦"
-    } else if tool == "blood_check" || tool == "blood_test" || tool == "blood_build" {
+    } else if tool == "blood_check" || tool == "blood_test" || tool == "blood_build" || tool == "stop_check" {
         "⚙"
     } else if tool == "todo" {
         "☐"
@@ -3621,6 +3632,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     let auto_approve: bool = false
     let max_steps: u64 = 24u64
     let step: u64 = 0
+    let stop_attempts: u64 = 0
     let done = false
     while !done && step < max_steps {
         step += 1
@@ -3666,10 +3678,20 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                 let calls = out.tool_calls
                 if calls.len() == 0 {
                     history.push(ChatMessage { role: "assistant", content: text_content(out.content.clone()), tool_calls: .None, tool_call_id: .None })
-                    let elapsed_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
-                    let tokens: Option<u64> = if any_tokens { .Some(total_tokens) } else { .None }
-                    emit(sink, waker, TuiMsg.TurnDone { routed_via: out.routed_via, served_model: out.served_model, elapsed_ms, tokens })
-                    done = true
+                    let check_started_ns: u64 = std.perf.now_ns()
+                    emit(sink, waker, TuiMsg.ToolStarted { name: "stop_check", arguments: "" })
+                    let report = run_stop_hooks(cfg)
+                    let check_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), check_started_ns) / 1_000_000u64
+                    emit(sink, waker, TuiMsg.ToolFinished { detail: report.text.clone(), elapsed_ms: check_ms, diff: "" })
+                    if stop_retry(stop_attempts, stop_max_retries(cfg), report.failed) {
+                        stop_attempts += 1u64
+                        history.push(ChatMessage { role: "user", content: text_content(stop_feedback(report)), tool_calls: .None, tool_call_id: .None })
+                    } else {
+                        let elapsed_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
+                        let tokens: Option<u64> = if any_tokens { .Some(total_tokens) } else { .None }
+                        emit(sink, waker, TuiMsg.TurnDone { routed_via: out.routed_via, served_model: out.served_model, elapsed_ms, tokens })
+                        done = true
+                    }
                 } else {
                     let assistant_content: str = if out.content.len() > 0 { text_content(out.content.clone()) } else { none_content() }
                     history.push(ChatMessage { role: "assistant", content: assistant_content, tool_calls: .Some(calls.clone()), tool_call_id: .None })
@@ -3679,15 +3701,18 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                         let args = call.function.arguments.clone()
                         let tool_started_ns: u64 = std.perf.now_ns()
                         let out_diff = ""
-                        let res: str = if name == "write_file" {
+                        let deny = deny_gate(cfg, name, args)
+                        let res: str = if deny.is_some() {
+                            deny ?? "blocked by deny rule"
+                        } else if name == "write_file" {
                             if mode == AgentMode.Plan {
                                 "error: write_file is disabled in plan mode"
                             } else if !policy.write {
-                                dispatch_tool(name, args, policy)
+                                dispatch_with_hooks(cfg, name, args, policy)
                             } else {
                                 let wa = std.json.decode<WriteArgs>(args.clone()) ?? WriteArgs { path: "", content: "" }
                                 if wa.path.len() == 0u64 {
-                                    dispatch_tool(name, args, policy)
+                                    dispatch_with_hooks(cfg, name, args, policy)
                                 } else {
                                     let (existed, before) = read_before(wa.path)
                                     let (diff, added, removed) = build_diff(before, wa.content)
@@ -3703,7 +3728,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                                         true
                                     }
                                     if approved {
-                                        let r = dispatch_tool(name, args, policy)
+                                        let r = dispatch_with_hooks(cfg, name, args, policy)
                                         if !r.starts_with("error:") {
                                             out_diff = diff.clone()
                                             emit(sink, waker, TuiMsg.FilePreview {
@@ -3725,7 +3750,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                             if mode == AgentMode.Plan {
                                 "error: run_command is disabled in plan mode"
                             } else if !policy.shell {
-                                dispatch_tool(name, args, policy)
+                                dispatch_with_hooks(cfg, name, args, policy)
                             } else {
                                 let sh = std.json.decode<ShellArgs>(args.clone()) ?? ShellArgs { command: "" }
                                 let needs_approval: bool = mode_shell_requires_approval(mode) && !auto_approve
@@ -3740,13 +3765,13 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                                     true
                                 }
                                 if approved {
-                                    dispatch_tool(name, args, policy)
+                                    dispatch_with_hooks(cfg, name, args, policy)
                                 } else {
                                     "error: user denied run_command; command not executed"
                                 }
                             }
                         } else {
-                            dispatch_tool(name, args, policy)
+                            dispatch_with_hooks(cfg, name, args, policy)
                         }
                         let tool_ms: u64 = std.u64.saturating_sub(std.perf.now_ns(), tool_started_ns) / 1_000_000u64
                         let tool_content = if call.function.name == "read_image" && res.starts_with("image:") {
