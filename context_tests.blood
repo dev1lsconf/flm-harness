@@ -1,0 +1,60 @@
+namespace flm_harness
+
+fn ctx_test_msg(role: str, content: str, tool_id: Option<str>) -> ChatMessage {
+    ChatMessage { role: role.clone(), content: text_content(content), tool_calls: .None, tool_call_id: tool_id.clone() }
+}
+
+test "bound_context caps oversized tool output" {
+    let big = ""
+    let i = 0u64
+    while i < 20000u64 {
+        big.push("x")
+        i += 1u64
+    }
+    let msgs: Vec<ChatMessage> = [
+        ctx_test_msg("system", "sys", .None),
+        ctx_test_msg("user", "task", .None),
+        ctx_test_msg("tool", big, .Some("call_1")),
+    ]
+    let before = estimate_tokens(msgs)
+    assert before > 0u64
+    bound_context(mut msgs)
+    assert msgs[2].content.len() < 12000u64
+    assert msgs[2].content.contains("truncated")
+    let id_ok = match msgs[2].tool_call_id {
+        .Some(id) => id == "call_1",
+        .None => false,
+    }
+    assert id_ok
+}
+
+test "bound_context collapses old messages but keeps anchors and tail" {
+    let msgs: Vec<ChatMessage> = [
+        ctx_test_msg("system", "sys-prompt", .None),
+        ctx_test_msg("user", "original-task", .None),
+    ]
+    let k = 0u64
+    while k < 43u64 {
+        let role = if k % 2u64 == 0u64 { "user" } else { "assistant" }
+        msgs.push(ctx_test_msg(role, "msg-${k}", .None))
+        k += 1u64
+    }
+    assert msgs.len() == 45u64
+    bound_context(mut msgs)
+    assert msgs.len() == 45u64
+    assert msgs[0].content.contains("sys-prompt")
+    assert msgs[1].content.contains("original-task")
+    assert msgs[3].content.contains("omitted")
+    assert msgs[44].content.contains("msg-42")
+}
+
+test "bound_context leaves short histories intact" {
+    let msgs: Vec<ChatMessage> = [
+        ctx_test_msg("system", "sys", .None),
+        ctx_test_msg("user", "hola", .None),
+        ctx_test_msg("assistant", "hola!", .None),
+    ]
+    bound_context(mut msgs)
+    assert msgs[1].content.contains("hola")
+    assert msgs[2].content.contains("hola!")
+}

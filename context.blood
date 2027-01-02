@@ -1,0 +1,83 @@
+namespace flm_harness
+
+// Rough token estimate from raw JSON content bytes plus per-message overhead.
+pub fn estimate_tokens(messages: Vec<ChatMessage>) -> u64 {
+    let bytes: u64 = 0u64
+    for m in messages {
+        bytes += m.content.len()
+    }
+    bytes / 4u64 + messages.len() * 4u64
+}
+
+const TOOL_OUTPUT_CHARS: u64 = 8000u64
+const KEEP_RECENT_MESSAGES: u64 = 20u64
+const COMPACT_MESSAGE_COUNT: u64 = 40u64
+const COMPACT_TOKEN_BUDGET: u64 = 50_000u64
+
+fn cap_tool_content(raw: str) -> str {
+    if raw.len() <= TOOL_OUTPUT_CHARS {
+        return raw.clone()
+    }
+    if raw.starts_with("[") {
+        return text_content("[rich/tool output omitted from history]")
+    }
+    let text = std.json.decode<str>(raw) ?? ""
+    if text.len() == 0u64 {
+        return text_content("[tool output omitted from history]")
+    }
+    let want = if text.len() > TOOL_OUTPUT_CHARS { TOOL_OUTPUT_CHARS } else { text.len() }
+    let cut = text.floor_char_boundary(want)
+    let head = text[0..cut].clone()
+    let omitted = text.len() - cut
+    text_content("${head}\n…[truncated ${omitted} chars]")
+}
+
+// Bounds the model-facing history without breaking tool-call pairing:
+// roles, ordering, tool_calls and tool_call_id are preserved; only the
+// content payloads are shortened. The UI transcript is unaffected.
+pub fn bound_context(mut messages: Vec<ChatMessage>) {
+    let n = messages.len()
+    if n == 0u64 {
+        return
+    }
+
+    // 1) Never keep an oversized tool payload, even inside the recent window.
+    for i in 0..n {
+        if messages[i].role == "tool" {
+            let raw = messages[i].content.clone()
+            messages[i].content = cap_tool_content(raw)
+        }
+    }
+
+    // 2) For long histories, collapse old message bodies to short markers.
+    let tokens = estimate_tokens(messages)
+    let should_compact = n > COMPACT_MESSAGE_COUNT || tokens > COMPACT_TOKEN_BUDGET
+    if !should_compact || n <= KEEP_RECENT_MESSAGES + 2u64 {
+        return
+    }
+
+    let cutoff = n - KEEP_RECENT_MESSAGES
+    for i in 1..cutoff {
+        // Preserve the original task (first user message) and the system prompt.
+        if i == 1u64 {
+            continue
+        }
+        let role = messages[i].role.clone()
+        if role == "tool" {
+            messages[i].content = text_content("[older tool output omitted]")
+        } else if role == "assistant" {
+            let has_calls = match messages[i].tool_calls {
+                .Some(_) => true,
+                .None => false,
+            }
+            if has_calls {
+                // Keep the tool_calls structure; only drop the prose.
+                messages[i].content = none_content()
+            } else {
+                messages[i].content = text_content("[earlier assistant reply omitted]")
+            }
+        } else {
+            messages[i].content = text_content("[earlier user message omitted]")
+        }
+    }
+}

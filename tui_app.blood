@@ -3624,6 +3624,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     let done = false
     while !done && step < max_steps {
         step += 1
+        bound_context(mut history)
         let attempt: Result<CompletionOutcome, FlmError> = try {
             .Ok(stream_complete_cancel(
                 cfg,

@@ -9,6 +9,7 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
     let done = false
     while !done && step < max_steps {
         step += 1
+        bound_context(mut messages)
         let out = complete(cfg, key, model.clone(), messages.clone(), .Some(tool_specs_for_mode(mode)), .None)?
         let text = out.content
         let calls = out.tool_calls
