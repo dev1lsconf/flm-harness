@@ -14,6 +14,7 @@
 - **TUI enfocada**: markdown, diff coloreado, panel lateral de archivos, historial, autocompletado de comandos y estado de contexto/modelo.
 - **Router OpenAI-compatible**: streaming SSE, catálogo de modelos y trazabilidad (`X-Routed-Via`, `X-Request-Id`).
 - **Guardrails deterministas**: deny rules de tools/comandos y hooks `pre_tool`/`post_tool`/`stop`; los stop hooks (p. ej. `blood test`) realimentan sus errores al modelo y el turno continúa hasta que pasan.
+- **Cliente MCP (fase 1)**: servidores stdio configurables en `mcp_servers`; sus tools se exponen como `mcp__<server>__<tool>` con aprobación y las mismas reglas de permiso que shell.
 
 ## Inicio rápido
 

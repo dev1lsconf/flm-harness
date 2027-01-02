@@ -116,7 +116,7 @@ fn cmd_chat() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client 
     }
 }
 
-fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.Log, http.Client } fails { FlmError } {
+fn cmd_agent() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.Log, http.Client } fails { FlmError } {
     let cfg = load_config()?
     let model = cfg.defaultModel.clone()
     let max_steps: u64 = 8u64

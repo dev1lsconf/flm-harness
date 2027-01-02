@@ -1,0 +1,14 @@
+{
+  "prompt": "usá la tool mcp echo para repetir el texto",
+  "max_steps": 6,
+  "mode": "yolo",
+  "config": {
+    "mcp_servers": [
+      { "name": "echo", "command": "node", "args": ["__MCP_SERVER__"], "enabled": true }
+    ]
+  },
+  "responses": [
+    { "type": "tool_calls", "calls": [ { "name": "mcp__echo__echo", "arguments": { "text": "hola-mcp-77" } } ] },
+    { "type": "final", "content": "EVAL_MCP_OK" }
+  ]
+}

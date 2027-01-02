@@ -3649,6 +3649,15 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
         duration_ms: 0u64,
     }
     std.Log.info("tui turn start mode=${mode_name(mode)} model=${model}")
+    let mcp_hub: McpHub = if policy.shell && cfg.mcp_servers.len() > 0u64 {
+        mcp_connect(cfg)
+    } else {
+        McpHub { servers: [], connect_errors: [] }
+    }
+    let tool_specs: Vec<ToolSpec> = tool_specs_for_mode(mode)
+    for mcp_spec in mcp_hub_specs(mcp_hub) {
+        tool_specs.push(mcp_spec.clone())
+    }
     while !done && step < max_steps {
         step += 1
         ts.steps += 1u64
@@ -3659,7 +3668,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                 key,
                 model.clone(),
                 history.clone(),
-                .Some(tool_specs_for_mode(mode)),
+                .Some(tool_specs.clone()),
                 .None,
                 { text => { emit(sink, waker, TuiMsg.Delta { text: "${text}" }) } },
                 { => drain_cancel(jobs) },
@@ -3792,6 +3801,28 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                                     dispatch_with_hooks(cfg, name, args, policy)
                                 } else {
                                     "error: user denied run_command; command not executed"
+                                }
+                            }
+                        } else if is_mcp_tool(name) {
+                            if !policy.shell {
+                                "error: mcp tools need external/shell permission in this mode"
+                            } else {
+                                let mcp_preview = "mcp ${name} ${preview(args)}"
+                                let needs_approval: bool = mode_shell_requires_approval(mode) && !auto_approve
+                                let approved: bool = if needs_approval {
+                                    emit(sink, waker, TuiMsg.ToolApproval { tool: name.clone(), path: "", command: mcp_preview, diff: "", added: 0u64, removed: 0u64 })
+                                    let decision = wait_decision(jobs)
+                                    if decision == 3u8 {
+                                        auto_approve = true
+                                    }
+                                    decision == 1u8 || decision == 3u8
+                                } else {
+                                    true
+                                }
+                                if approved {
+                                    mcp_dispatch(cfg, mcp_hub, name, args)
+                                } else {
+                                    "error: user denied mcp tool; tool not executed"
                                 }
                             }
                         } else {

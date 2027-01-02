@@ -1,0 +1,58 @@
+namespace flm_harness
+
+test "mcp tool names are namespaced and split back" {
+    let full = mcp_tool_name("echo", "say")
+    assert full == "mcp__echo__say"
+    assert is_mcp_tool(full)
+    assert !is_mcp_tool("read_file")
+    match split_mcp_tool(full) {
+        .Some((server, tool)) => {
+            assert server == "echo"
+            assert tool == "say"
+        }
+        .None => assert false
+    }
+    assert split_mcp_tool("read_file").is_none()
+    assert split_mcp_tool("mcp__only-server").is_none()
+}
+
+test "mcp spec maps tool info into an OpenAI function spec" {
+    let info = McpToolInfo {
+        full_name: "mcp__echo__ping",
+        name: "ping",
+        description: "responde pong",
+        schema_json: r#"{"type":"object","properties":{"msg":{"type":"string"}}}"#,
+    }
+    let spec = mcp_spec_for(info)
+    assert spec.kind == "function"
+    assert spec.function.name == "mcp__echo__ping"
+    assert spec.function.parameters.contains("\"type\":\"object\"")
+    assert spec.function.description.contains("ping")
+}
+
+test "mcp spec falls back to an object schema when empty" {
+    let info = McpToolInfo {
+        full_name: "mcp__s__t",
+        name: "t",
+        description: "",
+        schema_json: "",
+    }
+    let spec = mcp_spec_for(info)
+    assert spec.function.parameters == r#"{"type":"object"}"#
+}
+
+test "config decodes mcp_servers with defaults" {
+    let text = r#"{"provider":"p","name":"n","baseURL":"https://x/v1","modelsAPI":"https://x/models","envVar":"K","defaultModel":"m","mcp_servers":[{"name":"echo","command":"node","args":["srv.mjs"]},{"name":"off","command":"x","enabled":false}]}"#
+    let cfg = parse_config(text)?
+    assert cfg.mcp_servers.len() == 2u64
+    assert cfg.mcp_servers[0].name == "echo"
+    assert cfg.mcp_servers[0].command == "node"
+    assert cfg.mcp_servers[0].args.len() == 1u64
+    assert cfg.mcp_servers[0].enabled
+    assert !cfg.mcp_servers[1].enabled
+}
+
+test "config without mcp_servers defaults to empty" {
+    let cfg = parse_config(r#"{"provider":"p","name":"n","baseURL":"https://x/v1","modelsAPI":"https://x/models","envVar":"K","defaultModel":"m"}"#)?
+    assert cfg.mcp_servers.len() == 0u64
+}

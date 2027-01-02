@@ -90,7 +90,9 @@ for (const name of names) {
   };
   const config = { ...baseConfig, ...(scenario.config || {}) };
   const configPath = path.join(tmp, 'config.json');
-  fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+  const mcpServerPath = path.join(here, 'lib', 'mcp_echo_server.mjs');
+  const configJson = JSON.stringify(config, null, 2).split('__MCP_SERVER__').join(mcpServerPath);
+  fs.writeFileSync(configPath, configJson);
 
   const stub = spawn(process.execPath, [path.join(here, 'lib', 'stub.mjs')], {
     env: {

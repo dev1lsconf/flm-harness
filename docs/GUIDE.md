@@ -64,6 +64,7 @@ Marca, lockup, paleta y microcopy: [`docs/BRAND.md`](BRAND.md).
 | `router.blood` | Cliente HTTP compatible con OpenAI (`models`, `complete`, `stream_complete`/`stream_complete_cancel`, `usage`). |
 | `tools.blood` | Schemas y dispatch de herramientas; `ToolPolicy { write, shell }`. |
 | `hooks.blood` | Deny rules declarativas, hooks `pre_tool`/`post_tool`/`stop`, overlay `.flm/config.json` y `dispatch_with_hooks`. |
+| `mcp_hub.blood` | Cliente MCP stdio fase 1: config de servers, handshake/list/call, tools `mcp__server__tool`, extracción de texto y `mcp_dispatch` con hooks. |
 | `mode.blood` | `AgentMode { Plan, Build, Auto, Yolo }`: parseo/ciclo, policy, reglas de aprobación, prompts y `tool_specs_for_mode`. |
 | `context.blood` | Bounding/poda del historial de mensajes (`bound_context`) y recorte de outputs grandes. |
 | `session.blood` | Persistencia de sesiones en `.flm/sessions/`, puntero `latest` y resume (`--continue`/`--resume`). |
@@ -446,6 +447,34 @@ Modos (`mode.blood`, default `build`, `--mode`/`config.json` lo sobreescriben po
   confinamiento de rutas/SSRF existente.
 - No hay eval de strings de usuario en shell fuera de `run_command`; el binario no abre red más
   allá de los endpoints configurados.
+
+### Cliente MCP (fase 1: stdio)
+
+`config.json` acepta `mcp_servers`:
+
+```json
+{
+  "mcp_servers": [
+    { "name": "echo", "command": "node", "args": ["./mcp/echo.mjs"], "enabled": true }
+  ]
+}
+```
+
+- Al iniciar un turno con permiso `shell` el harness lanza cada servidor por stdio (JSON-RPC
+  newline), hace `initialize` + `tools/list` y expone cada tool como
+  `mcp__<server>__<tool>` con su `inputSchema` como schema de función.
+- La v1 abre una conexión por `tools/call` (y otra para listar) y la cierra al terminar; no hay
+  pool persistente ni transporte HTTP, resources, prompts u OAuth (fases siguientes). El entorno
+  del servidor hereda el de `flm` (útil para API keys ya exportadas).
+- Los resultados de contenido `text` se reinyectan como tool message; el resto de tipos se marcan
+  como `[image]`/`[resource]`.
+- Permisos: las tools MCP siguen el mismo gate que `run_command` (`ToolPolicy.shell`). En `plan`
+  no se exponen; headless las requiere vía `--shell`/modo; en TUI build/auto piden aprobación con
+  el modal existente (`y`/`n`/`a`) y en `yolo` se ejecutan directo. Deny rules y hooks
+  `pre_tool`/`post_tool` también aplican a los nombres `mcp__*`.
+- Un servidor que no arranca o no responde `tools/list` se omite con un error acumulado en
+  `connect_errors` (no tumba `flm`). El eval `mcp-echo` (`evals/lib/mcp_echo_server.mjs`) cubre
+  handshake, list y call contra un servidor mínimo real.
 
 ## 8. Extender el proyecto
 

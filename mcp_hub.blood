@@ -1,0 +1,281 @@
+namespace flm_harness
+
+// MCP phase-1 client: stdio servers with namespaced tools
+// (`mcp__<server>__<tool>`). Each operation owns its Child/Client as locals:
+// `mcp_connect` lists tools and closes the handshake process, and each
+// `mcp_hub_call` opens a fresh stdio connection, calls one tool and closes it.
+// Long-lived connection pooling is a later optimization.
+
+const MCP_PREFIX: str = "mcp__"
+
+pub struct McpToolInfo {
+    pub full_name: str
+    pub name: str
+    pub description: str
+    pub schema_json: str
+}
+
+pub struct McpServerInfo {
+    pub name: str
+    pub command: str
+    pub args: Vec<str>
+    pub tools: Vec<McpToolInfo>
+}
+
+pub struct McpHub {
+    pub servers: Vec<McpServerInfo>
+    pub connect_errors: Vec<str>
+}
+
+pub fn mcp_tool_name(server: str, tool: str) -> str {
+    "${MCP_PREFIX}${server}__${tool}"
+}
+
+// Splits `mcp__<server>__<tool>` into (server, tool).
+pub fn split_mcp_tool(full: str) -> Option<(str, str)> {
+    if !full.starts_with(MCP_PREFIX) {
+        return .None
+    }
+    let rest = full[MCP_PREFIX.len()..]
+    match index_of_str(rest, "__") {
+        .Some(i) => .Some((rest[0..i].clone(), rest[i + 2u64..].clone())),
+        .None => .None,
+    }
+}
+
+pub fn is_mcp_tool(name: str) -> bool {
+    name.starts_with(MCP_PREFIX)
+}
+
+fn schema_json_of(schema: mcp.JsonObject) -> str {
+    let raw = schema.as_str()
+    if raw.len() > 0u64 {
+        return raw.to_owned()
+    }
+    r#"{"type":"object"}"#
+}
+
+fn tool_info_from(server: str, t: mcp.client.Tool) -> McpToolInfo {
+    let description = match t.description {
+        .Some(d) => d.clone(),
+        .None => "",
+    }
+    McpToolInfo {
+        full_name: mcp_tool_name(server, t.name),
+        name: t.name.clone(),
+        description,
+        schema_json: schema_json_of(t.input_schema),
+    }
+}
+
+pub fn mcp_spec_for(info: McpToolInfo) -> ToolSpec {
+    let parameters = if info.schema_json.len() > 0u64 {
+        info.schema_json.clone()
+    } else {
+        let fallback = r#"{"type":"object"}"#
+        fallback
+    }
+    ToolSpec {
+        kind: "function",
+        function: ToolFunctionSpec {
+            name: info.full_name.clone(),
+            description: "[mcp:${info.name}] ${info.description}",
+            parameters,
+        },
+    }
+}
+
+pub fn mcp_hub_specs(hub: McpHub) -> Vec<ToolSpec> {
+    let out: Vec<ToolSpec> = []
+    for server in hub.servers {
+        for tool in server.tools {
+            out.push(mcp_spec_for(tool))
+        }
+    }
+    out
+}
+
+fn mcp_extract_text(result: mcp.client.ToolResult) -> str {
+    let out = ""
+    for content in result.content {
+        match content {
+            .Text { text } => out.push(text),
+            .Image { .. } => out.push("[image content]\n"),
+            .Audio { .. } => out.push("[audio content]\n"),
+            .Resource { .. } => out.push("[resource content]\n"),
+            .ResourceLink { .. } => out.push("[resource link]\n"),
+            .Unknown { .. } => out.push("[unsupported content]\n"),
+        }
+    }
+    let text = out.trim()
+    if result.is_error {
+        "error: mcp tool returned an error:\n${text}"
+    } else if text.len() == 0u64 {
+        "(mcp tool returned no text)"
+    } else {
+        text.clone()
+    }
+}
+
+fn spawn_server(command: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(command)
+    for a in args {
+        cmd.args.push(a.clone())
+    }
+    cmd
+}
+
+// Connects once (the MCP handshake runs inside `mcp.process.connect`), lists
+// tools and closes. Returns a plain-data server descriptor.
+fn inspect_server(sc: McpServerConfig) -> Result<McpServerInfo, str> needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let cmd = spawn_server(sc.command, sc.args)
+        let client_cfg = mcp.client.Client.Config.new("flm-harness", "0.1.0")
+        let (child, client) = mcp.process.connect(cmd, client_cfg, mcp.process.Config {})?
+        defer child.close(mut client)
+
+        let list_id = client.list_tools_page()?
+        let tools: Vec<McpToolInfo> = []
+        let events: u64 = 0u64
+        let matched = false
+        while !matched && events < 25u64 {
+            let step = child.next(mut client)?
+            match step {
+                .Event { event: .Response { call, response: .Tools { page } } } => {
+                    if call == list_id {
+                        for t in page.tools {
+                            tools.push(tool_info_from(sc.name, t))
+                        }
+                        matched = true
+                    }
+                }
+                .Event { event: .Failed { call, error } } => {
+                    if call == list_id {
+                        return .Err("mcp tools/list failed: ${error}")
+                    }
+                }
+                _ => {}
+            }
+            events += 1u64
+        }
+        if !matched {
+            return .Err("mcp tools/list: no matching response from '${sc.name}'")
+        }
+        .Ok(McpServerInfo { name: sc.name.clone(), command: sc.command.clone(), args: sc.args.clone(), tools })
+    } catch {
+        e => .Err("${e}")
+    }
+}
+
+pub fn mcp_connect(cfg: Config) -> McpHub needs { std.sys.Process, std.sys.Clock } {
+    let servers: Vec<McpServerInfo> = []
+    let errors: Vec<str> = []
+    for sc in cfg.mcp_servers {
+        if !sc.enabled {
+            continue
+        }
+        if sc.name.trim().len() == 0u64 || sc.command.trim().len() == 0u64 {
+            errors.push("mcp server with empty name/command skipped")
+            continue
+        }
+        match inspect_server(sc) {
+            .Ok(info) => servers.push(info),
+            .Err(msg) => errors.push(msg),
+        }
+    }
+    McpHub { servers, connect_errors: errors }
+}
+
+// Opens a fresh connection, performs one tools/call and closes it.
+fn call_server_tool(server: McpServerInfo, tool: str, args_json: str) -> Result<str, str> needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let cmd = spawn_server(server.command, server.args)
+        let client_cfg = mcp.client.Client.Config.new("flm-harness", "0.1.0")
+        let (child, client) = mcp.process.connect(cmd, client_cfg, mcp.process.Config {})?
+        defer child.close(mut client)
+
+        let has_args = args_json.trim().len() > 0u64 && args_json.trim() != "{}"
+        let call_id = if has_args {
+            let obj = mcp.JsonObject.parse(args_json)?
+            client.call_tool(tool, .Some(obj))?
+        } else {
+            client.call_tool(tool, .None)?
+        }
+
+        let answer = ""
+        let events: u64 = 0u64
+        let done = false
+        while !done && events < 25u64 {
+            let step = child.next(mut client)?
+            match step {
+                .Event { event: .Response { call, response: .CallTool { outcome } } } => {
+                    if call == call_id {
+                        match outcome {
+                            .Complete { result } => {
+                                answer.push(mcp_extract_text(result))
+                                done = true
+                            }
+                            .InputRequired { .. } => {
+                                answer.push("error: mcp tool requested interactive input (unsupported in flm)")
+                                done = true
+                            }
+                            .Other { result_type, .. } => {
+                                answer.push("error: mcp unexpected call outcome: ${result_type}")
+                                done = true
+                            }
+                        }
+                    }
+                }
+                .Event { event: .Failed { call, error } } => {
+                    if call == call_id {
+                        answer.push("error: mcp tools/call failed: ${error}")
+                        done = true
+                    }
+                }
+                _ => {}
+            }
+            events += 1u64
+        }
+        if !done {
+            return .Err("mcp tools/call: no matching response for '${tool}'")
+        }
+        .Ok(answer)
+    } catch {
+        mcp.Error { message, .. } => .Err("mcp arguments: ${message}"),
+        mcp.client.Error { message, .. } => .Err("${message}"),
+    }
+}
+
+pub fn mcp_hub_call(hub: McpHub, full_name: str, args_json: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    let parsed = split_mcp_tool(full_name)
+    let (server_name, tool) = match parsed {
+        .Some(p) => p,
+        .None => return "error: malformed mcp tool name: ${full_name}",
+    }
+    for server in hub.servers {
+        if server.name == server_name {
+            match call_server_tool(server, tool, args_json) {
+                .Ok(text) => return text,
+                .Err(msg) => return msg,
+            }
+        }
+    }
+    "error: mcp server '${server_name}' is not connected"
+}
+
+// Deny/pre-hook gate, MCP call, then post-hook note — same guardrail shape as
+// dispatch_with_hooks for local tools.
+pub fn mcp_dispatch(cfg: Config, hub: McpHub, full_name: str, args_json: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    match tool_gate(cfg, full_name, args_json) {
+        .Some(blocked) => blocked,
+        .None => {
+            let result = mcp_hub_call(hub, full_name, args_json)
+            let note = post_hooks_note(cfg, full_name, args_json)
+            if note.len() > 0u64 {
+                "${result}\n${note}"
+            } else {
+                result
+            }
+        }
+    }
+}

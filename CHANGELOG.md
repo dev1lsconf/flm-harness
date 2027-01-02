@@ -37,6 +37,20 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
+- **Cliente MCP (fase 1: stdio + tools namespaced)** (`mcp_hub.blood` nuevo,
+  `config.blood`, `agent.blood`, `tui_app.blood`, `main.blood`, `package.blood`):
+  - `mcp_servers` opcional en `config.json`: `{ name, command, args[], enabled? }`; al
+    iniciar el agente/TUI se conecta por stdio (paquetes first-party `mcp`, `mcp.client`,
+    `mcp.process`), completa el handshake y lista tools; un server caído se registra como
+    error y no tumba la sesión.
+  - Las tools MCP se exponen como `mcp__<server>__<tool>` con su `inputSchema` como schema
+    de función; cada llamada abre una conexión stdio, ejecuta `tools/call` y cierra (v1 sin
+    pool persistente). Resultados de texto MCP se reinyectan al modelo.
+  - Política: las tools MCP se tratan como acción externa bajo el permiso `shell`; en `plan`
+    no se exponen, headless obedece `--shell`/modo y la TUI reutiliza el modal de aprobación
+    (build/auto) con `y`/`n`/`a`; también pasan por deny rules y hooks pre/post.
+  - 5 tests offline nuevos (92 en total), `blood lint` en 0; eval E2E `mcp-echo` con un
+    servidor MCP stdio mínimo en Node (la suite queda en 5/5).
 - **Observabilidad, `flm doctor` y evals con router stub** (`telemetry.blood`, `doctor.blood`,
   `evals/`, `agent.blood`, `tui_app.blood`, `main.blood`, `package.blood`):
   - métricas acumuladas de cada corrida de `flm agent` y cada turno TUI en

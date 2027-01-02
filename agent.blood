@@ -1,6 +1,6 @@
 namespace flm_harness
 
-pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: ToolPolicy, prompt: str, mode: AgentMode) -> str needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log } fails { FlmError } {
+pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: ToolPolicy, prompt: str, mode: AgentMode) -> str needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.Log } fails { FlmError } {
     let started_ns: u64 = std.perf.now_ns()
     let ts = TurnStats {
         steps: 0u64,
@@ -20,6 +20,15 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
     let messages: Vec<ChatMessage> = []
     messages.push(ChatMessage { role: "system", content: text_content(build_system_prompt(mode)), tool_calls: .None, tool_call_id: .None })
     messages.push(ChatMessage { role: "user", content: text_content(prompt), tool_calls: .None, tool_call_id: .None })
+    let mcp_hub: McpHub = if policy.shell && cfg.mcp_servers.len() > 0u64 {
+        mcp_connect(cfg)
+    } else {
+        McpHub { servers: [], connect_errors: [] }
+    }
+    let tool_specs: Vec<ToolSpec> = tool_specs_for_mode(mode)
+    for mcp_spec in mcp_hub_specs(mcp_hub) {
+        tool_specs.push(mcp_spec.clone())
+    }
     let answer = ""
     let step: u64 = 0
     let stop_attempts: u64 = 0
@@ -28,7 +37,7 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
         step += 1
         ts.steps += 1u64
         bound_context(mut messages)
-        let out = complete(cfg, key, model.clone(), messages.clone(), .Some(tool_specs_for_mode(mode)), .None)?
+        let out = complete(cfg, key, model.clone(), messages.clone(), .Some(tool_specs.clone()), .None)?
         match out.usage {
             .Some(u) => {
                 match u.prompt_tokens { .Some(v) => { ts.tokens_prompt += v }, .None => {} }
@@ -66,6 +75,12 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
                 std.sys.Stdio.eprintln("tool ${call.function.name}: ${preview(call.function.arguments)}")
                 let result = if call.function.name == "read_image" && !supports_vision(model) {
                     "error: model '${model}' may not support vision/image input; use a vision-capable model"
+                } else if is_mcp_tool(call.function.name) {
+                    if policy.shell {
+                        mcp_dispatch(cfg, mcp_hub, call.function.name, call.function.arguments)
+                    } else {
+                        "error: mcp tools require external/shell permission (--shell or a mode that allows it)"
+                    }
                 } else {
                     dispatch_with_hooks(cfg, call.function.name, call.function.arguments, policy)
                 }

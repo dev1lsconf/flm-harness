@@ -35,6 +35,14 @@ pub struct ProjectSettings {
 }
 
 @derive(std.Json, Eq, Show)
+pub struct McpServerConfig {
+    name: str
+    command: str
+    args: Vec<str> = []
+    enabled: bool = true
+}
+
+@derive(std.Json, Eq, Show)
 pub struct Config {
     provider: str
     name: str
@@ -45,6 +53,7 @@ pub struct Config {
     mode: Option<str> = .None
     permissions: Option<PermissionsConfig> = .None
     hooks: Option<HooksConfig> = .None
+    mcp_servers: Vec<McpServerConfig> = []
 }
 
 pub fn config_mode(cfg: Config) -> AgentMode {
