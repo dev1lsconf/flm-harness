@@ -169,6 +169,20 @@ test "guardrail web tools validate args" {
 }
 
 
+test "repo memory block loads AGENTS.md into system prompt" {
+    provide { std.sys.MemFs, std.sys.Process.Test, http.Client.Stub(.empty()) } {
+        let allow: ToolPolicy = ToolPolicy { write: true, shell: false }
+        let w = dispatch_tool("write_file", r#"{"path":"AGENTS.md","content":"Reglas del repo\n- usa blood test"}"#, allow)
+        assert w.starts_with("wrote")
+        let block = repo_memory_block()
+        assert block.contains("AGENTS.md")
+        assert block.contains("usa blood test")
+        let prompt = build_system_prompt(AgentMode.Plan)
+        assert prompt.contains("PLAN")
+        assert prompt.contains("usa blood test")
+    }
+}
+
 test "web search href unwraps duckduckgo uddg redirects" {
     let direct = normalize_search_href("//duckduckgo.com/l/?uddg=https%3A%2F%2Fblood-lang.org%2F&rut=abc")
     assert direct == "https://blood-lang.org/"

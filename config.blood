@@ -72,3 +72,30 @@ pub fn load_api_key(cfg: Config) -> str needs { std.sys.Env, std.sys.Fs } fails 
         std.NotFound { .. } => fail FlmError.MissingKey { detail: "set ${cfg.envVar} or ~/.config/flm-harness/api-key" }
     }
 }
+
+pub fn repo_memory_block() -> str needs { std.sys.Fs } {
+    let files: Vec<str> = ["AGENTS.md", "FLM.md"]
+    let out = ""
+    for p in files {
+        let path = p.clone()
+        let exists: bool = std.sys.Fs.exists(path) ?? false
+        if exists {
+            let text: str = std.sys.Fs.read_text(path) ?? ""
+            if text.len() > 0u64 {
+                let cap = 6000u64
+                let body = if text.len() > cap { text[0..text.floor_char_boundary(cap)].clone() } else { text }
+                out.push("\n\n## ")
+                out.push(path)
+                out.push("\n\n")
+                out.push(body)
+            }
+        }
+    }
+    out
+}
+
+pub fn build_system_prompt(mode: AgentMode) -> str needs { std.sys.Fs } {
+    let base = mode_system_prompt(mode)
+    let mem = repo_memory_block()
+    if mem.len() > 0u64 { "${base}\n\n# Project instructions${mem}" } else { base }
+}

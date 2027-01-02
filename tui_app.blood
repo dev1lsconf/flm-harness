@@ -3610,7 +3610,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     let total_tokens: u64 = 0u64
     let any_tokens: bool = false
     let mode: AgentMode = job.mode
-    let sys_prompt = mode_system_prompt(mode)
+    let sys_prompt = build_system_prompt(mode)
     if history.len() > 0u64 {
         history[0].content = text_content(sys_prompt)
     } else {

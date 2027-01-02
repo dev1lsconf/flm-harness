@@ -2,7 +2,7 @@ namespace flm_harness
 
 pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: ToolPolicy, prompt: str, mode: AgentMode) -> str needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { FlmError } {
     let messages: Vec<ChatMessage> = []
-    messages.push(ChatMessage { role: "system", content: text_content(mode_system_prompt(mode)), tool_calls: .None, tool_call_id: .None })
+    messages.push(ChatMessage { role: "system", content: text_content(build_system_prompt(mode)), tool_calls: .None, tool_call_id: .None })
     messages.push(ChatMessage { role: "user", content: text_content(prompt), tool_calls: .None, tool_call_id: .None })
     let answer = ""
     let step: u64 = 0
