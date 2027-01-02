@@ -37,6 +37,18 @@ Todos los cambios relevantes se documentan aquí. El formato sigue
 
 ### Added
 
+- **MCP HTTP/Streamable y resources** (`mcp_hub.blood`, `config.blood`, `agent.blood`,
+  `tui_app.blood`, `package.blood`): los servidores MCP aceptan `url` (transporte
+  Streamable-HTTP vía `mcp.http`, con `bearer` opcional) además de `command`/`args` (stdio);
+  las tools se siguen exponiendo como `mcp__<server>__<tool>`. Nuevas tools de solo lectura
+  `list_mcp_resources` y `read_mcp_resource` (args `server`/`uri`) que listan y leen
+  `resources/list` + `resources/read` en ambos transportes, extrayendo contenido `Text` y
+  marcando `Blob`. Evals nuevas `mcp-http` (servidor HTTP MCP en Node) y `mcp-resources`
+  (stdio): suite **7/7**.
+- **Observabilidad avanzada** (`telemetry.blood`, `main.blood`): `flm metrics` exporta las
+  métricas acumuladas en formato Prometheus/OpenMetrics (`flm_*_total`, labels `kind` de
+  tokens, gauge de eventos); `flm stats --json` imprime el documento crudo; los logs de fin de
+  turno incluyen `duration_ms`. Test nuevo de exposición (**93 tests**).
 - **Cliente MCP (fase 1: stdio + tools namespaced)** (`mcp_hub.blood` nuevo,
   `config.blood`, `agent.blood`, `tui_app.blood`, `main.blood`, `package.blood`):
   - `mcp_servers` opcional en `config.json`: `{ name, command, args[], enabled? }`; al

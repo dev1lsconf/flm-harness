@@ -3658,6 +3658,11 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     for mcp_spec in mcp_hub_specs(mcp_hub) {
         tool_specs.push(mcp_spec.clone())
     }
+    if mcp_hub.servers.len() > 0u64 {
+        for resource_spec in mcp_resource_tool_specs() {
+            tool_specs.push(resource_spec.clone())
+        }
+    }
     while !done && step < max_steps {
         step += 1
         ts.steps += 1u64
@@ -3825,6 +3830,12 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
                                     "error: user denied mcp tool; tool not executed"
                                 }
                             }
+                        } else if name == "list_mcp_resources" || name == "read_mcp_resource" {
+                            if !policy.shell {
+                                "error: mcp resources need external/shell permission in this mode"
+                            } else {
+                                mcp_resource_dispatch(cfg, mcp_hub, name, args)
+                            }
                         } else {
                             dispatch_with_hooks(cfg, name, args, policy)
                         }
@@ -3864,7 +3875,7 @@ priv fn run_job(cfg: Config, key: str, job: Job, mut history: Vec<ChatMessage>, 
     }
     ts.duration_ms = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
     persist_turn_metrics(ts, "tui")
-    std.Log.info("tui turn end steps=${ts.steps} tools=${ts.tool_calls} errors=${ts.tool_errors} tokens=${total_tokens}")
+    std.Log.info("tui turn end steps=${ts.steps} tools=${ts.tool_calls} errors=${ts.tool_errors} tokens=${total_tokens} duration_ms=${ts.duration_ms}")
 }
 
 priv fn list_models(cfg: Config, key: str, sink: std.sync.Sink<TuiMsg>, waker: terminal.Waker) -> () needs { http.Client, terminal.TermWakeSys } {

@@ -78,6 +78,7 @@ for (const name of names) {
   const outFile = path.join(tmp, 'out.txt');
   const errFile = path.join(tmp, 'err.txt');
   const port = await freePort();
+  const auxPort = await freePort();
 
   const baseConfig = {
     provider: 'eval-stub',
@@ -91,7 +92,11 @@ for (const name of names) {
   const config = { ...baseConfig, ...(scenario.config || {}) };
   const configPath = path.join(tmp, 'config.json');
   const mcpServerPath = path.join(here, 'lib', 'mcp_echo_server.mjs');
-  const configJson = JSON.stringify(config, null, 2).split('__MCP_SERVER__').join(mcpServerPath);
+  const mcpHttpServerPath = path.join(here, 'lib', 'mcp_echo_http.mjs');
+  const configJson = JSON.stringify(config, null, 2)
+    .split('__MCP_SERVER__').join(mcpServerPath)
+    .split('__MCP_HTTP_SERVER__').join(mcpHttpServerPath)
+    .split('__MCP_HTTP_PORT__').join(String(auxPort));
   fs.writeFileSync(configPath, configJson);
 
   const stub = spawn(process.execPath, [path.join(here, 'lib', 'stub.mjs')], {
@@ -106,9 +111,25 @@ for (const name of names) {
   let stubErr = '';
   stub.stderr.on('data', (d) => { stubErr += d; });
 
+  let setupChild = null;
+  let setupErr = '';
+  if (Array.isArray(scenario.setup) && scenario.setup.length > 0) {
+    const setupCmd = String(scenario.setup[0])
+      .split('__MCP_HTTP_SERVER__').join(mcpHttpServerPath);
+    const setupArgs = scenario.setup.slice(1).map((a) => String(a)
+      .split('__MCP_HTTP_SERVER__').join(mcpHttpServerPath)
+      .split('__MCP_HTTP_PORT__').join(String(auxPort)));
+    setupChild = spawn(setupCmd, setupArgs, {
+      env: { ...process.env, MCP_HTTP_PORT: String(auxPort) },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    setupChild.stderr.on('data', (d) => { setupErr += d; });
+  }
+
   let result;
   let check;
   try {
+    if (setupChild) await waitForStub(auxPort, 8000);
     await waitForStub(port);
     const args = ['agent'];
     if (scenario.mode) args.push('--mode', scenario.mode);
@@ -141,6 +162,7 @@ for (const name of names) {
     });
   } finally {
     try { stub.kill('SIGKILL'); } catch { /* already gone */ }
+    try { if (setupChild) setupChild.kill('SIGKILL'); } catch { /* gone */ }
   }
 
   const flmOk = result && result.status === (scenario.expect_exit ?? 0);
@@ -161,6 +183,7 @@ for (const name of names) {
       console.log(`  --- check (exit ${check?.status}) ---\n${tail((check?.stdout || '') + (check?.stderr || ''))}`);
     }
     if (stubErr.trim()) console.log(`  --- stub ---\n${tail(stubErr, 1200)}`);
+    if (setupErr.trim()) console.log(`  --- setup ---\n${tail(setupErr, 1200)}`);
     if (!keep) console.log(`  artifacts kept at ${tmp} (KEEP_EVAL=1 keeps on success too)`);
   }
   if (keep && (flmOk && checkOk)) console.log(`  artifacts: ${tmp}`);

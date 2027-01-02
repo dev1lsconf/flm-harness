@@ -1,0 +1,15 @@
+{
+  "prompt": "listá y leé el recurso MCP",
+  "max_steps": 8,
+  "mode": "yolo",
+  "config": {
+    "mcp_servers": [
+      { "name": "echo", "command": "node", "args": ["__MCP_SERVER__"], "enabled": true }
+    ]
+  },
+  "responses": [
+    { "type": "tool_calls", "calls": [ { "name": "list_mcp_resources", "arguments": {} } ] },
+    { "type": "tool_calls", "calls": [ { "name": "read_mcp_resource", "arguments": { "server": "echo", "uri": "echo://note/1" } } ] },
+    { "type": "final", "content": "EVAL_RESOURCES_OK" }
+  ]
+}

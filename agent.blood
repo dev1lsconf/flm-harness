@@ -29,6 +29,11 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
     for mcp_spec in mcp_hub_specs(mcp_hub) {
         tool_specs.push(mcp_spec.clone())
     }
+    if mcp_hub.servers.len() > 0u64 {
+        for resource_spec in mcp_resource_tool_specs() {
+            tool_specs.push(resource_spec.clone())
+        }
+    }
     let answer = ""
     let step: u64 = 0
     let stop_attempts: u64 = 0
@@ -81,6 +86,12 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
                     } else {
                         "error: mcp tools require external/shell permission (--shell or a mode that allows it)"
                     }
+                } else if call.function.name == "list_mcp_resources" || call.function.name == "read_mcp_resource" {
+                    if policy.shell {
+                        mcp_resource_dispatch(cfg, mcp_hub, call.function.name, call.function.arguments)
+                    } else {
+                        "error: mcp resources require external/shell permission (--shell or a mode that allows it)"
+                    }
                 } else {
                     dispatch_with_hooks(cfg, call.function.name, call.function.arguments, policy)
                 }
@@ -106,6 +117,6 @@ pub fn agent_run(cfg: Config, key: str, model: str, max_steps: u64, policy: Tool
     }
     ts.duration_ms = std.u64.saturating_sub(std.perf.now_ns(), started_ns) / 1_000_000u64
     persist_turn_metrics(ts, "agent")
-    std.Log.info("flm agent done steps=${ts.steps} tools=${ts.tool_calls} errors=${ts.tool_errors}")
+    std.Log.info("flm agent done steps=${ts.steps} tools=${ts.tool_calls} errors=${ts.tool_errors} duration_ms=${ts.duration_ms}")
     answer
 }
