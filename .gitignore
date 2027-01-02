@@ -10,3 +10,5 @@
 *.obj
 /flm_harness
 /flm
+/flm-linux-x86_64
+.flm/
